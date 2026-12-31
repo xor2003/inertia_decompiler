@@ -51,6 +51,23 @@ class SwitchInventoryFailure8616(StrEnum):
     INCOMPLETE = "conditional_inventory_incomplete"
 
 
+class SwitchIndex8616(StrEnum):
+    """Word register compared before the table offset is scaled."""
+
+    AX = "ax"
+    BX = "bx"
+
+
+@dataclass(frozen=True)
+class SwitchGuard8616:
+    """Bind the comparison and indexed transfer to the final decoded partition."""
+
+    guard_addr: int
+    dispatch_addr: int
+    instruction_addr: int
+    index: SwitchIndex8616
+
+
 @dataclass(frozen=True)
 class SwitchInventory8616:
     """Keep ordered table contents and the unresolved source of any refusal."""
@@ -60,6 +77,7 @@ class SwitchInventory8616:
     failure: SwitchInventoryFailure8616 | None
     table_addr: int | None = None
     words: tuple[int, ...] = ()
+    guard: SwitchGuard8616 | None = None
 
 
 def _rows(block: DirectCapstoneBlock8616) -> tuple[DirectCapstoneInstruction8616, ...]:
@@ -67,20 +85,20 @@ def _rows(block: DirectCapstoneBlock8616) -> tuple[DirectCapstoneInstruction8616
     return tuple(cast(tuple[DirectCapstoneInstruction8616, ...], block.instructions))
 
 
-def _compared_register(block: DirectCapstoneBlock8616) -> int | None:
+def _compared_register(block: DirectCapstoneBlock8616) -> SwitchIndex8616 | None:
     """Identify the word index before doubling and optional register exchange."""
     rows = _rows(block)
     if not rows or len(rows[-1].bytes) != 5 or not rows[-1].bytes.startswith(_CS_BX_JUMP):
         return None
     scale = tuple(row.bytes for row in rows[:-1])
     if scale == (b"\xd1\xe3",):  # SHL BX,1
-        return 3
+        return SwitchIndex8616.BX
     if scale == (b"\x03\xc0", b"\x93"):  # ADD AX,AX then XCHG AX,BX
-        return 0
+        return SwitchIndex8616.AX
     return None
 
 
-def _count(guard: DirectCapstoneBlock8616, destination: int, register: int) -> int | None:
+def _count(guard: DirectCapstoneBlock8616, destination: int, register: SwitchIndex8616) -> int | None:
     """Require the unsigned in-range arm to feed exactly this index computation."""
     rows = _rows(guard)
     if len(rows) < 2:
@@ -93,9 +111,10 @@ def _count(guard: DirectCapstoneBlock8616, destination: int, register: int) -> i
     inside = fallthrough if edge[0] == 0x77 else taken
     if inside != destination or taken == fallthrough:
         return None
-    if register == 0 and compare[:1] == b"\x3d" and len(compare) == 3:
+    if register is SwitchIndex8616.AX and compare[:1] == b"\x3d" and len(compare) == 3:
         return int.from_bytes(compare[1:], "little") + 1
-    if len(compare) == 3 and compare[:2] == bytes((0x83, 0xf8 | register)):
+    modrm = {SwitchIndex8616.AX: 0xf8, SwitchIndex8616.BX: 0xfb}
+    if len(compare) == 3 and compare[:2] == bytes((0x83, modrm[register])):
         return int.from_bytes(compare[2:], "little", signed=True) + 1
     return None
 
@@ -107,6 +126,23 @@ def _read(memory: _Memory, address: int, size: int) -> bytes | None:
     except KeyError:
         return None
     return data if len(data) == size else None
+
+
+def _closed_guard(
+    inventory: InstructionReachabilityEvidence8616, dispatch: DirectCapstoneBlock8616,
+    register: SwitchIndex8616, count: int,
+) -> SwitchGuard8616 | None:
+    """Reject new bypasses or splits introduced by the recovered table arms."""
+    incoming = {source for source, target in inventory.successor_edges if target == dispatch.addr}
+    if len(incoming) != 1:
+        return None
+    blocks = {block.addr: block for block in inventory.blocks if isinstance(block, DirectCapstoneBlock8616)}
+    guard = blocks.get(incoming.pop())
+    transfer = blocks.get(dispatch.addr)
+    if (guard is None or transfer is None or transfer.bytes != dispatch.bytes
+            or _count(guard, dispatch.addr, register) != count):
+        return None
+    return SwitchGuard8616(guard.addr, dispatch.addr, _rows(transfer)[-1].address, register)
 
 
 def collect_switch_inventory_8616(
@@ -152,8 +188,21 @@ def collect_switch_inventory_8616(
     inventory = collect_instruction_reachability_8616(
         project, entry=entry, region_start=region_start, region_end=region_end, conditional_edges=edges,
     )
-    failure = None if inventory.inventory_complete else SwitchInventoryFailure8616.INCOMPLETE
-    return SwitchInventory8616(inventory, selector, failure, table, words)
+    return _finish_inventory(raw, inventory, selector, table, words, dispatch, register)
+
+
+def _finish_inventory(
+    raw: InstructionReachabilityEvidence8616, inventory: InstructionReachabilityEvidence8616,
+    selector: int, table: int, words: tuple[int, ...],
+    dispatch: DirectCapstoneBlock8616, register: SwitchIndex8616,
+) -> SwitchInventory8616:
+    """Publish the conditional edges only under a guard that survives partitioning."""
+    if not inventory.inventory_complete:
+        return SwitchInventory8616(inventory, selector, SwitchInventoryFailure8616.INCOMPLETE, table, words)
+    closed = _closed_guard(inventory, dispatch, register, len(words))
+    if closed is None:
+        return SwitchInventory8616(raw, selector, SwitchInventoryFailure8616.GUARD, table, words)
+    return SwitchInventory8616(inventory, selector, None, table, words, closed)
 
 
 def mapped_switch_edges_8616(

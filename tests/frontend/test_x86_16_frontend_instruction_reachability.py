@@ -537,6 +537,10 @@ def test_unsigned_switch_inventory_keeps_assumptions(code: str, reason: str | No
         assert result.failure is None and result.inventory.inventory_complete
         assert len(result.inventory.conditional_edges) == 2
         assert result.words == (len(data)-7, len(data)-6)
+        assert result.guard is not None
+        assert (result.guard.dispatch_addr, result.guard.index.value) in {(0x1008, "ax"), (0x1005, "bx")}
+        assert result.guard.guard_addr == 0x1000
+        assert result.guard.instruction_addr == result.inventory.conditional_edges[0].instruction_addr
     else:
         assert result.failure is SwitchInventoryFailure8616[reason]
         assert not result.inventory.conditional_edges
@@ -557,6 +561,7 @@ def test_switch_inventory_rechecks_source_and_table() -> None:
     project.loader.memory.store(0x100F, b"\x0d")
     changed = collect_switch_inventory_8616(project, **options, selector=0x100)
     assert changed.words == (13, 13) and not changed.inventory.complete
+    assert changed.guard is not None and changed.failure is None
     project.loader.memory.store(0x1002, b"\x00")
     assert collect_switch_inventory_8616(project, **options, selector=0x100).failure is SwitchInventoryFailure8616.SOURCE
 
@@ -571,3 +576,25 @@ def test_prefixed_indirect_jump_has_no_fallthrough(prefix: str) -> None:
     )
     assert not evidence.complete and evidence.unresolved_block_addrs == (0x1000,)
     assert evidence.successor_edges == ()
+
+
+@pytest.mark.parametrize("jump", ["ebf7", "ebf9", "ebf5", "ebf2"])
+def test_switch_guard_must_still_dominate_after_adding_arms(jump: str) -> None:
+    """A case may restart at CMP but cannot enter the Jcc, scale or JMP directly."""
+    from inertia.frontend.x86_16.frontend_switch_inventory import (
+        SwitchInventoryFailure8616,
+        collect_switch_inventory_8616,
+    )
+
+    code = bytes.fromhex(f"83fb01 7709 d1e3 2effa70f00 {jump} c3 0c00 0e00")
+    project = _build_project_from_bytes(code, base_addr=0x1000, entry_point=0x1000)
+    result = collect_switch_inventory_8616(
+        project, entry=0x1000, region_start=0x1000, region_end=0x100F, selector=0x100,
+    )
+    if jump == "ebf2":
+        assert result.failure is None
+        assert result.words == (12, 14)
+        assert result.inventory.inventory_complete
+    else:
+        assert result.failure in (SwitchInventoryFailure8616.GUARD, SwitchInventoryFailure8616.INCOMPLETE)
+        assert not result.inventory.inventory_complete
