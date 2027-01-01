@@ -4419,13 +4419,11 @@ def _indirect_callee_view_8616(
 
     discovery = None
     with segment_call_dependency_traversal_scope_8616() as traversal:
-        for retained in traversal.indirect_rediscoveries.values():
-            candidate = retained[0]
-            if (type(candidate) is InvocationIndirectTarget8616 and candidate.return_spill is not None
-                    and candidate.invocation is chain.parent and candidate.decoded_call is chain.callsite
-                    and candidate.instruction_addr == scope.callsite_addr):
-                discovery = candidate
-                break
+        candidate = traversal.spill_candidates.get((id(chain.parent), id(chain.callsite)))
+        if (type(candidate) is InvocationIndirectTarget8616 and candidate.return_spill is not None
+                and candidate.invocation is chain.parent and candidate.decoded_call is chain.callsite
+                and candidate.instruction_addr == scope.callsite_addr):
+            discovery = candidate
     if discovery is None:
         discovery = discover_invocation_indirect_target_8616(chain.parent, chain.callsite)
     if discovery is None:

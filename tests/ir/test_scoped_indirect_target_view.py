@@ -441,3 +441,26 @@ def test_spill_exit_excludes_only_edges_never_taken_across_visits():
     assert report.infeasible_edges == ((2, 3),)
     assert report.proven_edges == 1 and report.evaluated_cjmps == 5
     assert report.work_units == 41
+
+
+def test_spill_exit_reuses_candidate_but_replays_independent_proof():
+    """Reuse the pending receipt by identity while still charging the first independent replay."""
+    from inertia.ir.entry_domain_call_preservation import _indirect_callee_view_8616
+    from tests.ir.test_invocation_indirect_target import SWITCH
+
+    code = bytes.fromhex("8f060002 ff260002")
+    parent, _ = _fixture(2, switch=code.ljust(len(SWITCH), b"\x90"))
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        parent, discovery, bundle, chain = _native_chain(parent)
+        scope = census.prove_real16_chained_invocation_domain_8616(
+            parent.project, None, discovery.instruction_addr, boot=parent.boot,
+            boot_recompute=parent.boot_recompute, chain=chain,
+        )
+        assert scope.complete
+        before = traversal.census_work_units
+        view = _indirect_callee_view_8616(parent.project, bundle.artifact, chain.callee_boundary, scope)
+        assert view is not None and view.complete_for(scope)
+        assert traversal.census_work_units > before
+        assert view.discovery is discovery
+        parent.project.loader.memory.store(discovery.instruction_addr, b"\x90")
+        assert not view.complete_for(scope)

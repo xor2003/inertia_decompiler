@@ -992,3 +992,23 @@ def test_prepare_boot_prefix_checks_live_return_inventory(monkeypatch, returns):
     source = _install(monkeypatch, project, boundary, boot)
     assert returns_owner._has_return_candidate_8616(project, source, boundary, PREFIX_CALL) is returns
     assert not returns_owner._has_return_candidate_8616(project, source, boundary, PREFIX_CALL + 1)
+
+
+@pytest.mark.parametrize(("code", "scheduled"), [
+    ("8f060002 ff260002", True),   # POP DS:[200h], JMP DS:[200h]
+    ("8f060002 f4", True),         # Demand is not a return proof.
+    ("668f060002 f4", False),      # Operand-size override.
+    ("8f07 f4", False),            # Register-relative destination.
+    ("58 f4", False),              # POP AX.
+    ("f4", False),
+])
+def test_unindexed_spill_demand_is_only_a_request(monkeypatch, code, scheduled):
+    """A direct word spill can request proof without granting any return facts."""
+    from inertia.ir import real16_boot_return as returns_owner
+
+    project, boundary, body, boot = _prefix_world(joined=True, callee_code=bytes.fromhex(code))
+    source = _install(monkeypatch, project, boundary, boot)
+    monkeypatch.setattr(owner, "_exact_boundary_for_8616", lambda p, head: boundary if head == HEAD else None)
+    assert returns_owner._has_return_candidate_8616(project, source, boundary, PREFIX_CALL) is scheduled
+    if code == "8f060002 f4":
+        assert returns_owner.boot_return_record_8616(project, source, body, boundary, PREFIX_CALL, ()) is None

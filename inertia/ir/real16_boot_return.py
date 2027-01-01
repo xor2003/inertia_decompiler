@@ -659,11 +659,11 @@ def _first_linear_call_8616(
 def _has_return_candidate_8616(
     project: object, source: Real16InvocationSource8616, boundary: ExactFunctionRangeBoundary8616, site: int,
 ) -> bool:
-    """Schedule another speculative call only for an indexed body with one native RET.
+    """Schedule another speculative call for a single RET or an unindexed word spill.
 
     This is a demand filter. The full proof still binds the caller, scoped
-    callee, child calls and services. Missing inventory leaves demand to
-    the ordinary caller census.
+    callee, child calls and services. An unindexed head can only request
+    that proof. The caller still needs a complete preservation record.
     """
     if owner.direct_evidence_deadline_expired_8616(project):
         return False
@@ -674,8 +674,12 @@ def _has_return_candidate_8616(
     if decoded is None:
         return False
     bounds = owner._exact_boundary_for_8616(project, decoded.target_addr)
-    if bounds is None or owner.direct_evidence_deadline_expired_8616(project):
+    if owner.direct_evidence_deadline_expired_8616(project):
         return False
+    if bounds is None:
+        from .invocation_indirect_target import starts_with_return_spill_candidate_8616
+
+        return starts_with_return_spill_candidate_8616(project, decoded.target_addr)
     callee = real16_native_census_import_8616(project, bounds)
     return callee is not None and _single_return(callee) is not None
 

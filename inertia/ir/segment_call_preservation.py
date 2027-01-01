@@ -53,6 +53,7 @@ from .ir_boundary_cfg import IRBoundaryCoverageResult8616
 from .segment_state_transfer import SEGMENT_REGISTERS
 
 if TYPE_CHECKING:
+    from .invocation_indirect_target import InvocationIndirectTarget8616
     from .real16_invocation_domain import (
         Real16CallInvocation8616,
         Real16InvocationDomain8616,
@@ -163,6 +164,9 @@ class SegmentCallDependencyTraversal8616:
     #: pair. Only successful recomputations settle; a recompute that raised
     #: re-runs on the next read. The map dies with the traversal.
     boot_recomputations: dict[tuple[int, int], tuple[object, object, object]] = field(default_factory=dict)
+    #: First spill candidate per live invocation and decoded CALL. Only a
+    #: request for independent rediscovery, never a settled projection.
+    spill_candidates: dict[tuple[int, int], InvocationIndirectTarget8616] = field(default_factory=dict)
     #: Indirect-target rediscoveries settled inside this synchronous traversal,
     #: keyed by the identity of the discovery and of each authority the walk
     #: reads. The entry retains those objects, the seed authority the walk ran

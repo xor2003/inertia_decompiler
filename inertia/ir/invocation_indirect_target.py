@@ -30,7 +30,7 @@ from inertia.frontend.x86_16.frontend_function_boundary import (
     exact_function_range_boundary_8616,
 )
 from inertia.frontend.x86_16.frontend_instruction_reachability import ConditionalIndirectEdge8616
-from inertia.frontend.x86_16.frontend_near_return_continuation import NearCallFramePremise8616
+from inertia.frontend.x86_16.frontend_near_return_continuation import NearCallFramePremise8616, _InsnFacts8616
 from inertia.frontend.x86_16.frontend_switch_inventory import collect_switch_inventory_8616
 from inertia.semantics.direct_near_call_target_binding import prove_direct_near_call_target_binding_from_decoded_8616
 
@@ -135,8 +135,11 @@ def discover_invocation_indirect_target_8616(
     Consumers must replay this producer and compare the retained receipt before
     applying its edge. This API does not assert callee return or preservation.
     """
-    with segment_call_dependency_traversal_scope_8616():
-        return _discover(invocation, decoded_call)
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        candidate = _discover(invocation, decoded_call)
+        if candidate is not None and candidate.return_spill is not None:
+            traversal.spill_candidates.setdefault((id(invocation), id(decoded_call)), candidate)
+        return candidate
 
 
 def discover_declared_entry_indirect_target_8616(
@@ -687,7 +690,24 @@ def _direct_slot_8616(project: object, address: int, encoded: bytes, *, pop: boo
     rows = native._block_facts_8616(decoded.block)
     if len(rows) != 1:
         return None
-    row = rows[0]
+    return _direct_word_slot_8616(rows[0], pop=pop)
+
+
+def starts_with_return_spill_candidate_8616(project: object, address: int) -> bool:
+    """Request scoped discovery for a possible saved IP without inferring a return."""
+    from inertia.frontend.x86_16 import frontend_near_return_continuation as native
+
+    block = _native_block(project, address)
+    if block is None:
+        return False
+    rows = native._block_facts_8616(block)
+    return bool(rows and rows[0].address == address and _direct_word_slot_8616(rows[0], pop=True) is not None)
+
+
+def _direct_word_slot_8616(row: _InsnFacts8616, *, pop: bool) -> int | None:
+    """Share the exact fixed DS word operand check between scheduling and proof."""
+    from inertia.frontend.x86_16 import frontend_near_return_continuation as native
+
     if row.decode_failed or row.mnemonic != ("pop" if pop else "jmp") or len(row.operands) != 1:
         return None
     if native._operand_size_override_8616(row.insn) is not False:
