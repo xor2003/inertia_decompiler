@@ -30,12 +30,21 @@ from .frontend_near_return_continuation import (
 )
 
 __all__ = [
+    "ConditionalReturnEdge8616",
     "ExactFunctionRangeBoundary8616",
     "bounded_entry_function_boundary_8616",
     "exact_function_range_boundary_8616",
     "mapped_entry_function_boundary_8616",
     "partitioned_function_boundary_8616",
 ]
+
+
+@dataclasses.dataclass(frozen=True)
+class ConditionalReturnEdge8616(ConditionalIndirectEdge8616):
+    """An invocation-specific exit assumption requiring independent IR replay."""
+
+    callsite_addr: int
+    data_offset: int
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -214,6 +223,53 @@ def bounded_entry_function_boundary_8616(
     )
 
 
+def _pending_return_matches_8616(
+    edge: ConditionalReturnEdge8616, premise: NearCallFramePremise8616 | None,
+    entry: int, blocks: tuple[object, ...],
+) -> bool:
+    """Check the exact frame coordinates and native terminal before stopping inventory."""
+    from .frontend_near_return_continuation import _block_facts_8616, _direct_data_offset_8616
+
+    if (premise is None or premise.callee_addr != entry or premise.callsite_addr != edge.callsite_addr
+            or premise.return_addr != edge.target_addr):
+        return False
+    for block in blocks:
+        if type(block) is not DirectCapstoneBlock8616 or block.addr != edge.block_addr:
+            continue
+        rows = _block_facts_8616(block)
+        if not rows:
+            return False
+        last = rows[-1]
+        return (
+            last.address == edge.instruction_addr and last.mnemonic == "jmp" and not last.decode_failed
+            and len(last.operands) == 1 and _direct_data_offset_8616(last, last.operands[0], 2) == edge.data_offset
+        )
+    return False
+
+
+def _pending_return_heads_8616(
+    project: object, entry: int, lower: int, end: int, edge: ConditionalReturnEdge8616,
+    premise: NearCallFramePremise8616 | None,
+) -> frozenset[int]:
+    """Map raw blocks to the one pending exit through proven shared suffixes.
+
+    Reachability sees unpartitioned blocks first. An earlier head may
+    include the very same indirect JMP as the canonical tail. Never
+    discharge a distinct terminal or a failed partition.
+    """
+    raw = collect_instruction_reachability_8616(
+        project, entry=entry, region_start=lower, region_end=end,
+    )
+    partition = raw.block_partition
+    if partition is None or partition.failure_count or not _pending_return_matches_8616(edge, premise, entry, raw.blocks):
+        return frozenset()
+    heads = {edge.block_addr}
+    for fact in sorted(partition.facts, key=operator.attrgetter("block_addr"), reverse=True):
+        if fact.suffix_addr in heads:
+            heads.add(fact.block_addr)
+    return frozenset(heads.intersection(raw.unresolved_block_addrs))
+
+
 @cython.ccall
 def _bounded_entry_function_boundary_8616(
     project: object,
@@ -229,13 +285,17 @@ def _bounded_entry_function_boundary_8616(
     Exact-range callers supply their start for both coordinates; mapped callers
     permit backward direct edges while retaining every unresolved obligation.
     """
+    exits = [edge for edge in conditional_edges if isinstance(edge, ConditionalReturnEdge8616)]
+    if exits and len(conditional_edges) != 1:
+        return None
+    heads = _pending_return_heads_8616(project, entry, lower, end, exits[0], premise) if exits else frozenset()
     reachability = collect_instruction_reachability_8616(
-        project,
-        entry=entry,
-        region_start=lower,
-        region_end=end,
-        conditional_edges=conditional_edges,
+        project, entry=entry, region_start=lower, region_end=end,
+        conditional_edges=() if exits else conditional_edges, proven_return_block_addrs=heads,
     )
+    if exits and (not reachability.inventory_complete
+                  or not _pending_return_matches_8616(exits[0], premise, entry, reachability.blocks)):
+        return None
     continuations: NearReturnContinuationArtifact8616 | None = None
     if not reachability.inventory_complete and reachability.blocks:
         continuations = prove_near_return_continuations_8616(

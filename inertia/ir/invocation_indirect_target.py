@@ -24,7 +24,12 @@ import cython
 
 from inertia.frontend.x86_16.declared_function_entry import DeclaredFunctionEntryAdmission8616
 from inertia.frontend.x86_16.frontend_direct_callsite_index import DecodedDirectCallsite8616
-from inertia.frontend.x86_16.frontend_function_boundary import exact_function_range_boundary_8616
+from inertia.frontend.x86_16.frontend_function_boundary import (
+    ConditionalReturnEdge8616,
+    exact_function_range_boundary_8616,
+)
+from inertia.frontend.x86_16.frontend_instruction_reachability import ConditionalIndirectEdge8616
+from inertia.frontend.x86_16.frontend_near_return_continuation import NearCallFramePremise8616
 from inertia.frontend.x86_16.frontend_switch_inventory import collect_switch_inventory_8616
 from inertia.semantics.direct_near_call_target_binding import prove_direct_near_call_target_binding_from_decoded_8616
 
@@ -72,6 +77,15 @@ class _Project(Protocol):
     factory: _Factory
 
 
+@dataclasses.dataclass(frozen=True)
+class InvocationReturnSpill8616:
+    """Unmodified direct DS slot carrying this invocation's popped near IP."""
+
+    segment: int
+    offset: int
+    exit_sp: int
+
+
 @dataclasses.dataclass(frozen=True, )
 class InvocationIndirectTarget8616:
     """One replayable conditional edge, without complete-function authority."""
@@ -83,6 +97,19 @@ class InvocationIndirectTarget8616:
     instruction_addr: cython.longlong
     target: cython.longlong
     native_spans: object
+    return_spill: InvocationReturnSpill8616 | None = None
+
+    def boundary_edge(self, premise: NearCallFramePremise8616) -> ConditionalIndirectEdge8616:
+        """Keep only an intact matching frame spill outside the callee successor graph."""
+        spill = self.return_spill
+        if (spill is not None and premise.return_addr == self.target
+                and premise.callee_addr == self.function_addr
+                and premise.caller_start == self.decoded_call.caller_start
+                and premise.callsite_addr == self.decoded_call.callsite_addr):
+            return ConditionalReturnEdge8616(
+                self.block_addr, self.instruction_addr, self.target, premise.callsite_addr, spill.offset,
+            )
+        return ConditionalIndirectEdge8616(self.block_addr, self.instruction_addr, self.target)
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -267,11 +294,18 @@ def _walk_sealed_8616(
 ) -> InvocationIndirectTarget8616 | None:
     """Evaluate the callee prefix from the transported call-row state and seal it."""
     walked: object
+    # This context belongs to this walk only. The caller census
+    # records each proven store span, including same-value overwrites.
+    writes: list[tuple[int, int]] = []
+    ctx.scratch_writes = writes
     walked = _walk(ctx, head, state)
     if walked is None:
         return None
+    spill = _return_spill_8616(
+        ctx, decoded_call, state, walked[4], walked[3], walked[1].instrs[-1].addr, walked[2], writes,
+    )
     return _seal(
-        ctx, invocation, decoded_call, walked[0], walked[1], walked[2], walked[3], walked[4], seed_authority,
+        ctx, invocation, decoded_call, walked[0], walked[1], walked[2], walked[3], walked[4].memory, seed_authority, spill,
     )
 
 
@@ -282,7 +316,7 @@ def _walk(
 ) -> tuple | None:
     """Visit a bounded unique native path, preserving all scalar/store checks.
 
-    Returns ``(head, block, target, spans, memory)`` at the first pending indirect
+    Returns ``(head, block, target, spans, exit_state)`` at the first pending indirect
     terminal whose destination the live state determines, else ``None``.
     Only declared entries may cross a verified probe. Every successor must
     be unique under the live state, including the probe's return frame.
@@ -299,7 +333,7 @@ def _walk(
     if type(target) is not int:
         return None
     path.spans.update(ctx.machine_bytes)
-    return (head, block, target, path.spans, transfer[1].memory)
+    return (head, block, target, path.spans, transfer[1])
 
 
 @dataclasses.dataclass(frozen=True)
@@ -641,11 +675,59 @@ def _unwritten_fetches_8616(
     return True
 
 
+def _direct_slot_8616(project: object, address: int, encoded: bytes, *, pop: bool) -> int | None:
+    """Bind the exact POP or JMP through the frontend's fixed DS word decoder."""
+    from inertia.frontend.x86_16 import frontend_near_return_continuation as native
+    from inertia.frontend.x86_16.frontend_capstone_decode import decode_exact_capstone_block_8616
+
+    decoded = decode_exact_capstone_block_8616(project, address, encoded)
+    if not decoded.complete or decoded.block is None:
+        return None
+    rows = native._block_facts_8616(decoded.block)
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    if row.decode_failed or row.mnemonic != ("pop" if pop else "jmp") or len(row.operands) != 1:
+        return None
+    if native._operand_size_override_8616(row.insn) is not False:
+        return None
+    return native._direct_data_offset_8616(row, row.operands[0], 2)
+
+
+def _return_spill_8616(
+    ctx: census._PathCensusContext8616, call: DecodedDirectCallsite8616,
+    entry: census._PathState8616, exit_state: census._PathState8616,
+    spans: dict[int, bytes], terminal: int, target: int, writes: list[tuple[int, int]],
+) -> InvocationReturnSpill8616 | None:
+    """Require the actual first POP, restored DS and no overlapping intervening store."""
+    coords = call.encoded_near_coordinates()
+    if coords != (target, call.target_addr) or not writes or len(writes) != ctx.checked_stores:
+        return None
+    ip = target - (ctx.selector << 4)
+    if not 0 <= ip <= 0xffff or not nested._frame_holds_continuation_8616(entry.registers, entry.memory, ip):
+        return None
+    segment = entry.registers.get("ds")
+    sp = exit_state.registers.get("sp")
+    if segment is None or sp is None or segment != exit_state.registers.get("ds"):
+        return None
+    offset = _direct_slot_8616(ctx.project, call.target_addr, spans[call.target_addr], pop=True)
+    if offset is None or offset != _direct_slot_8616(ctx.project, terminal, spans[terminal], pop=False):
+        return None
+    base = (segment << 4) + offset
+    # A decoded POP can materialize as a word or two byte stores.
+    pop_stores = 1 if writes[0] == (base, 2) else 2
+    if pop_stores == 2 and writes[:2] != [(base, 1), (base + 1, 1)]:
+        return None
+    if any(start < base + 2 and start + size > base for start, size in writes[pop_stores:]):
+        return None
+    return InvocationReturnSpill8616(segment, offset, sp)
+
+
 def _seal(
     ctx: census._PathCensusContext8616, invocation: census.Real16InvocationDomain8616,
     decoded_call: DecodedDirectCallsite8616, head: cython.longlong, block: IRBlock, target: cython.longlong,
     spans: dict[int, bytes], memory: PathMemory8616,
-    seed_authority: object,
+    seed_authority: object, spill: InvocationReturnSpill8616 | None,
 ) -> InvocationIndirectTarget8616 | None:
     """Keep fresh source authority and closed resource/effect accounting."""
     terminal = block.instrs[-1]
@@ -671,7 +753,7 @@ def _seal(
     if ctx.failures or operator.ne(ctx.classified_facts, ctx.materialized_facts):
         return None
     return InvocationIndirectTarget8616(
-        invocation, decoded_call, head, block.addr, terminal.addr, target, tuple(sorted(spans.items())),
+        invocation, decoded_call, head, block.addr, terminal.addr, target, tuple(sorted(spans.items())), spill,
     )
 
 

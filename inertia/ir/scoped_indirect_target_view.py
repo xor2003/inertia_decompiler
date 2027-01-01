@@ -22,7 +22,7 @@ from typing import cast
 
 import cython
 
-from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
+from inertia.frontend.x86_16.frontend_function_boundary import ConditionalReturnEdge8616, ExactFunctionRangeBoundary8616
 
 from .core import IRBlock, IRFunctionArtifact, IRValue, MemSpace
 from .entry_jump_domain import (
@@ -258,7 +258,8 @@ def _effective_source(view: ScopedIndirectTargetView8616) -> IRFunctionArtifact 
         if operator.ne(block.addr, receipt.block_addr):
             changed.append(block)
             continue
-        replacement = _effective_block(block, receipt)
+        candidate = edges[0] if isinstance(edges[0], ConditionalReturnEdge8616) else None
+        replacement = _effective_block(block, receipt, candidate)
         if replacement is None:
             return None
         changed.append(replacement)
@@ -276,9 +277,10 @@ def _effective_source(view: ScopedIndirectTargetView8616) -> IRFunctionArtifact 
 
 def _effective_block(
     block: IRBlock, receipt: InvocationIndirectTarget8616 | DeclaredEntryIndirectTarget8616,
+    candidate: ConditionalReturnEdge8616 | None,
 ) -> IRBlock | None:
     """Keep the native origin and all effects while binding the proved control value."""
-    if not block.instrs or operator.ne(block.successor_addrs, (receipt.target,)):
+    if not block.instrs or operator.ne(block.successor_addrs, () if candidate is not None else (receipt.target,)):
         return None
     terminal = block.instrs[-1]
     marker = IRImportRefusalReason8616.INDIRECT_TERMINAL_PENDING
@@ -287,8 +289,18 @@ def _effective_block(
         return None
     if not any(operator.eq(item.kind, marker) for item in iter(block.refusals)):
         return None
+    if candidate is not None:
+        if type(receipt) is not InvocationIndirectTarget8616 or receipt.return_spill is None:
+            return None
+        if (candidate.callsite_addr != receipt.decoded_call.callsite_addr
+                or candidate.data_offset != receipt.return_spill.offset):
+            return None
+        # POP already advanced SP. The exit is control only.
+        effective = replace(terminal, op="RET", args=())
+    else:
+        effective = replace(terminal, args=(IRValue(MemSpace.CONST, const=receipt.target, size=4),))
     return replace(
-        block, instrs=(*block.instrs[:-1], replace(terminal, args=(IRValue(MemSpace.CONST, const=receipt.target, size=4),)),),
+        block, instrs=(*block.instrs[:-1], effective),
         refusals=tuple(item for item in iter(block.refusals) if operator.ne(item.kind, marker)),
     )
 

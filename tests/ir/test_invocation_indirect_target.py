@@ -228,3 +228,69 @@ def test_image_spill_replays_only_bounded_known_iterations(count: int) -> None:
         assert result is not None and result.target == 0x1027
     else:
         assert result is None
+
+
+@pytest.mark.parametrize("middle, intact", [
+    ("", True),
+    ("c606020200", True),  # An adjacent store does not touch either byte.
+    ("c70600022700", False),  # Identical word, different producer.
+    ("c606010200", False),  # The high byte was already zero.
+    ("8cd8 8ec0 26c606000227", False),  # ES aliases the saved low byte.
+    ("8cd8 8ec0 31c0 bf0002 b90200 fc f2ae", True),
+])
+def test_return_word_requires_an_intact_first_pop(middle: str, intact: bool) -> None:
+    """A singleton destination alone cannot certify a transported CALL return."""
+    code = bytes.fromhex("8f060002 " + middle + " ff260002")
+    invocation, decoded = _fixture(2, switch=code.ljust(len(SWITCH), b"\x90"))
+    edge = discover_invocation_indirect_target_8616(invocation, decoded)
+    assert edge is not None and edge.target == 0x1027
+    spill = edge.return_spill
+    if intact:
+        assert spill is not None
+        assert (spill.segment, spill.offset) == (0x100, 0x200)
+        assert spill.exit_sp == dict(invocation.callsite_call_state)["sp"] + 2
+    else:
+        assert spill is None
+
+
+@pytest.mark.parametrize("join", ["", "31c0 7401 90"])
+def test_return_word_candidate_stops_before_caller_and_keeps_raw_jump(join: str) -> None:
+    """The scope-dependent spill yields an import obligation, never universal coverage."""
+    from inertia.frontend.x86_16 import frontend_function_boundary as frontend
+    from inertia.frontend.x86_16.frontend_near_return_continuation import prove_near_call_frame_premise_8616
+    from inertia.ir.vex_import import raw_x86_16_function_bundle_8616
+
+    code = bytes.fromhex("8f060002 8cd8 8ed8 83ec02 " + join + " ff260002")
+    invocation, _ = _fixture(2, switch=code.ljust(len(SWITCH), b"\x90"))
+    project = invocation.project
+    _, caller = census._retained_parent_census_surface_8616(invocation)
+    index = build_boundary_direct_callsite_index_8616(
+        caller, direct_target_resolver=lambda row: resolve_direct_call_target_from_instruction_8616(project, row),
+    )
+    decoded = index.for_target(0x130A)[0]
+    premise = prove_near_call_frame_premise_8616(decoded, index, 0x130A)
+    assert premise is not None
+    discovery = discover_invocation_indirect_target_8616(invocation, decoded)
+    assert discovery is not None and discovery.return_spill is not None
+    assert discovery.return_spill.exit_sp == dict(invocation.callsite_call_state)["sp"]
+    edge = discovery.boundary_edge(premise)
+    assert isinstance(edge, frontend.ConditionalReturnEdge8616)
+    assert frontend.mapped_entry_function_boundary_8616(project, 0x130A, premise=premise) is None
+
+    def bound(candidate, frame):
+        return frontend.mapped_entry_function_boundary_8616(
+            project, 0x130A, premise=frame, conditional_edges=(candidate,),
+        )
+
+    assert bound(edge, None) is None
+    assert bound(replace(edge, instruction_addr=edge.instruction_addr + 1), premise) is None
+    assert bound(replace(edge, target_addr=0x1028), premise) is None
+    boundary = bound(edge, premise)
+    assert boundary is not None
+    assert edge.block_addr in boundary.block_addrs_set and 0x1027 not in boundary.block_addrs_set
+    assert not any(src == edge.block_addr for src, _ in boundary.successor_edges)
+    assert boundary.near_return_continuations is None
+    raw = raw_x86_16_function_bundle_8616(project, boundary).artifact
+    block, = [block for block in raw.blocks if block.addr == edge.block_addr]
+    assert block.instrs[-1].op == "JMP"
+    assert block.refusals and raw.refusals

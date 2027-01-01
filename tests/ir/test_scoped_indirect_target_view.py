@@ -38,8 +38,14 @@ def _native_view(mutation=None, *, parent=None):
     decoded = index.for_target(0x130A)[0]
     discovery = discover_invocation_indirect_target_8616(parent, decoded)
     assert discovery is not None
-    edge = ConditionalIndirectEdge8616(discovery.block_addr, discovery.instruction_addr, discovery.target)
-    boundary = mapped_entry_function_boundary_8616(project, 0x130A, conditional_edges=(edge,))
+    premise = None
+    if discovery.return_spill is not None:
+        from inertia.frontend.x86_16.frontend_near_return_continuation import prove_near_call_frame_premise_8616
+        premise = prove_near_call_frame_premise_8616(decoded, index, 0x130A)
+        edge = discovery.boundary_edge(premise)
+    else:
+        edge = ConditionalIndirectEdge8616(discovery.block_addr, discovery.instruction_addr, discovery.target)
+    boundary = mapped_entry_function_boundary_8616(project, 0x130A, premise=premise, conditional_edges=(edge,))
     assert boundary is not None
     bundle = raw_x86_16_function_bundle_8616(project, boundary)
     raw = bundle.artifact
@@ -58,7 +64,9 @@ def _native_view(mutation=None, *, parent=None):
         project, None, raw.function_addr, boot=parent.boot, boot_recompute=parent.boot_recompute, chain=chain,
     )
     assert scope.complete, scope.failure
-    if mutation == "receipt":
+    if mutation == "changed_sp":
+        discovery = replace(discovery, return_spill=replace(discovery.return_spill, exit_sp=0))
+    elif mutation == "receipt":
         discovery = replace(discovery, target=discovery.target + 1)
     elif mutation == "native":
         project.loader.memory.store(discovery.instruction_addr, b"\x90")
@@ -340,3 +348,45 @@ def test_indirect_byte_selection_after_consumption_keeps_every_raw_block(monkeyp
     assert select(closure, source) is domain.Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
     assert visits == [view]
     assert not closure.complete_for(scope)
+
+
+@pytest.mark.parametrize("mutation", [None, "receipt", "native", "raw_operand", "unrelated_refusal", "changed_sp"])
+def test_spill_exit_preserves_pending_raw_control(mutation):
+    """Only fresh spill evidence under the bound call may project the terminal as RET."""
+    from tests.ir.test_invocation_indirect_target import SWITCH
+
+    code = bytes.fromhex("8f060002 8cd8 8ed8 83ec02 ff260002")
+    parent, _ = _fixture(2, switch=code.ljust(len(SWITCH), b"\x90"))
+    view, scope = _native_view(mutation, parent=parent)
+    projection = view.cfg_projection_for(scope)
+    if mutation is not None:
+        assert projection is None
+        return
+    assert projection is not None
+    assert projection.successors[0x130A] == ()
+    assert not any(projection.pending.values())
+    raw, = view.source_artifact.blocks
+    assert raw.instrs[-1].op == "JMP" and raw.refusals
+    effective, = projection.blocks
+    assert effective.instrs[:-1] == raw.instrs[:-1]
+    assert effective.instrs[-1].op == "RET" and effective.instrs[-1].args == ()
+
+
+def test_spill_exit_can_be_selected_as_a_nested_return():
+    """A caller-bound exit needs both the terminal census and fresh projected RET."""
+    from inertia.ir.real16_boot_return import prove_nested_boot_return_8616
+    from tests.ir.test_invocation_indirect_target import SWITCH
+
+    code = bytes.fromhex("8f060002 8cd8 8ed8 83ec02 ff260002")
+    parent, _ = _fixture(2, switch=code.ljust(len(SWITCH), b"\x90"))
+    view, scope = _native_view(parent=parent)
+    project = parent.project
+
+    def resolver(row):
+        return resolve_direct_call_target_from_instruction_8616(project, row)
+
+    proved = prove_nested_boot_return_8616(project, scope.chain, resolver)
+    assert proved is not None and proved.complete
+    assert proved.callsite_addr == view.discovery.instruction_addr
+    project.loader.memory.store(view.discovery.instruction_addr, b"\x90")
+    assert prove_nested_boot_return_8616(project, scope.chain, resolver) is None

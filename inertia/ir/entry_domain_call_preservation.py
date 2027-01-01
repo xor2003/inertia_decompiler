@@ -5094,8 +5094,6 @@ def _scoped_callee_boundary_8616(
     boundary = mapped_entry_function_boundary_8616(project, callee_addr, premise=premise)
     if boundary is not None or caller_scope is None:
         return boundary
-    from inertia.frontend.x86_16.frontend_instruction_reachability import ConditionalIndirectEdge8616
-
     from .invocation_indirect_target import discover_invocation_indirect_target_8616
 
     discovery = discover_invocation_indirect_target_8616(caller_scope, callsite)
@@ -5111,9 +5109,7 @@ def _scoped_callee_boundary_8616(
         return mapped_entry_function_boundary_8616(
             project, callee_addr, premise=premise, conditional_edges=edges,
         )
-    edge = ConditionalIndirectEdge8616(
-        discovery.block_addr, discovery.instruction_addr, discovery.target,
-    )
+    edge = discovery.boundary_edge(premise)
     return mapped_entry_function_boundary_8616(
         project, callee_addr, premise=premise, conditional_edges=(edge,),
     )

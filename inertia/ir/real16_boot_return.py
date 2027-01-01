@@ -411,6 +411,28 @@ def _conditional_call_proofs(
     )
 
 
+def _pending_spill_return_8616(
+    project: object, link: Real16CallChainLink8616,
+) -> Real16InvocationDomain8616 | None:
+    """Use a pending exit as a census request only, then reprove its scoped RET."""
+    from inertia.frontend.x86_16.frontend_function_boundary import ConditionalReturnEdge8616
+
+    boundary = link.callee_boundary
+    edges = boundary.conditional_edges
+    if len(edges) != 1 or type(edges[0]) is not ConditionalReturnEdge8616:
+        return None
+    edge = edges[0]
+    if edge.callsite_addr != link.callsite.callsite_addr or link.parent.project is not project:
+        return None
+    terminal = _derive(project, link, edge.instruction_addr, ())
+    if terminal is None or owner.direct_evidence_deadline_expired_8616(project):
+        return None
+    view = owner._indirect_callee_view_8616(project, link.callee_artifact, boundary, terminal)
+    if view is None or not view.complete_for(terminal):
+        return None
+    return terminal
+
+
 def prove_nested_boot_return_8616(
     project: object, link: Real16CallChainLink8616, resolver: DirectCallTargetResolver8616,
 ) -> Real16InvocationDomain8616 | None:
@@ -418,7 +440,7 @@ def prove_nested_boot_return_8616(
     body = link.callee_artifact
     target = _single_return(body)
     if target is None:
-        return None
+        return _pending_spill_return_8616(project, link)
     records: tuple[EntryDomainCallPreservation8616, ...] = ()
     suffix = _return_suffix(body, target)
     for site in suffix:
