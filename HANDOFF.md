@@ -8,6 +8,19 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP177 (c687cb3f6). The GP176 joined version-service fixture now
+matches fresh traversal with forced high savings advice. Source and
+installed 8 passed, native selection 312 passed. No new accepted cell.
+The actual DENSW boot path still needs mixed automatic services.
+Start at the 0x129a version and resize pair. In test_raw_boot_call_prefix.py
+compare fresh and extended states with real resize evidence from
+test_x86_16_resize_path_memory.py. Change MCB bytes, request, carry,
+frame and staged writes independently. Keep automatic pools outside
+reuse until every consumed relation is replayed. Check the leaf-only
+callee restriction separately for 0x129f and 0x12a2. Retain the original
+deadlines and measure savings before enabling capture on startup.
+See .cache/agent-tool-output/cov-1224/gp177/ and .cache/gp177{,f}-dos/.
+
 GP176 (7cb66dd96). The first two GP149 calls had capture disabled
 and recorded 2 and 10 service consumptions. The managed worker still expires.
 Next isolate the service-bearing raw prefix on a small joined caller

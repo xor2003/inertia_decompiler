@@ -13204,3 +13204,14 @@ evidence. The small capture timing does not establish a managed speedup.
 DENSW managed replay expired after 0x12a2. A conditional DOS timeout
 passed on retry under unchanged limits, strict blockers unchanged.
 Earlier raw prefixes consumed DOS services and had no reusable capture.
+
+### GP177 Mixed startup service evidence
+
+The joined raw version-only control passes. DENSW still consumes
+resize at 0x129a and additional services later. The managed deadline
+expired at 0x12a2 and on replay before recording 0x12b3. No measured
+work exhaustion. Preserve the automatic launch relations, metadata
+and nested call checks in real16_invocation_domain.py. Require fresh
+versus extended state equality and refusal of changed MCB evidence,
+then repeat GP149 and strict DENSW. See plan GP177 and
+.cache/agent-tool-output/cov-1224/gp177/{edge,again}.json.

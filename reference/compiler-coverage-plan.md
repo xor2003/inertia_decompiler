@@ -89,6 +89,54 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP177 Recheck version-service receipts at a raw boot cut, 1 January 2027
+
+A joined MZ with two INT 21h version queries before a direct CALL
+proved both crossings but had no retained prefix. After enabling
+capture it still did not extend. The fixture needs the same native
+source key through both requests. An unresolved relative jump in the
+suffix independently refused with incomplete_cfg. Keep this as a
+negative control and exercise consecutive calls for the positive.
+
+Only explicit raw version-service requests opt in here. Retain the
+native projection for the next exact source check. Require each
+feasibility pass to reproduce the entire ordered sequence, unique sites,
+frames and relation evidence under current service owners. Check
+the native CALL rows, original cut state, code footprint and ledgers.
+Move only one freshly validated sequence on success. Changed receipts,
+frame, write count or memory overlay disable reuse. Changed code or
+service answers also refuse the ordinary proof. The eight cases compare
+against fresh traversal outcomes, including register state, memory,
+infeasible edges and service evidence. High savings advice exercises
+the positive path on a tiny fixture. This is not a speed measurement.
+
+Code c687cb3f6. Eight regressions passed on source (8.40 s) and
+after installation (11.30 s). The compiled selection passed 312
+tests in 186.05 s. The first Cython build rejected a generator inside
+a cpdef. A typed helper with a plain loop compiled. Scoped lint still
+reports 19 baseline findings and ty reports 475 diagnostics. No full gates.
+
+The GP149 managed path uses automatic startup declarations. Its first
+call consumes version and resize. The later ones also consume vector
+and device information. They remain outside this optimization.
+First replay expired at 0x12a2 after 80116 shared units. Its last row
+recorded 1849 raw, normalized, classified and materialized facts each
+and zero fact failures. The census itself exceeded its deadline.
+The unchanged rerun completed through 0x1630, then expired before
+recording 0x12b3. It spent 112375/128000 shared units. Both probes
+returned census_missing (exit 1), with no recorded work exhaustion.
+
+DENSW dense_switch@msc51-small conditional full_program returned
+255/255. All 16 dispatch comparisons matched, RET 254, STORE 2 and
+BRANCH 1 each gave behavior_failed. Both generated C files matched
+GP176r byte for byte. All three scalar dispatch calls survived.
+Strict decompile_failed with terminal_jump_selector_window_unproved
+and call_preservation_unproved. Both suite invocations exited 1.
+No unconditional credit or DENSW performance claim.
+Evidence .cache/agent-tool-output/cov-1224/gp177/ and .cache/gp177{,f}-dos/.
+
+14:11:03 to 14:42:43 CET, 31m40s wall including compilation and test waits.
+
 ### GP176 Native graph capture and malformed enum evidence, 1 January 2027
 
 The GP149 source observation expired before 0x12a2. Earlier 0x129a
