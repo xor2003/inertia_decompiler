@@ -296,7 +296,7 @@ def _boot_continuation(
 def _managed_boot_call(
     project: Project, root: int, site: int, source: Real16InvocationSource8616,
 ) -> tuple[BootCallStatus, dict[str, object]]:
-    """Run worker intake under its normal deadline and retain all attempted censuses."""
+    """Run worker intake under its normal deadline and report traversal totals including work after the last census."""
     from inertia.ir.direct_evidence_deadline import deadline_reached_8616
     from inertia.ir.entry_domain_call_preservation import (
         _active_premise_resolution_8616,
@@ -318,6 +318,11 @@ def _managed_boot_call(
         return status, {
             "domain": None if domain is None else domain.to_dict(),
             "census_deadline_expired": deadline_reached_8616(traversal.effective_census_deadline_8616),
+            "shared_work": {
+                "units": traversal.census_work_units,
+                "limit": traversal.census_work_limit,
+                "excess": max(0, traversal.census_work_units - traversal.census_work_limit),
+            },
             "census_summary": census_summary(rows),
             "censuses": [asdict(row) for row in rows],
         }

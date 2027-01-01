@@ -355,6 +355,7 @@ def test_managed_boot_call_requires_prior_return(monkeypatch, returns):
     status, evidence = probe.boot_call(project, HEAD, CALLSITE, 0x1080, managed=True)
     assert (status is probe.BootCallStatus.PROVED) is returns
     assert evidence["censuses"]
+    assert evidence["shared_work"]["units"] >= evidence["censuses"][-1]["shared_work_units"]
     if returns:
         assert evidence["domain"]["callsite_addr"] == CALLSITE
 
@@ -497,3 +498,21 @@ def test_boot_continuation_requires_an_isolated_call(monkeypatch, options):
     with pytest.raises(SystemExit) as error:
         probe._parse_args()
     assert error.value.code == 2
+
+
+@pytest.mark.parametrize("extra", [0, 7])
+def test_managed_work_includes_charges_outside_census_rows(monkeypatch, extra):
+    """Even an empty census list must distinguish exact limit from overrun."""
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+    from tests.ir.test_raw_boot_call_prefix import CALLSITE, HEAD, _install, _prefix_world
+
+    project, boundary, _, boot = _prefix_world()
+    _install(monkeypatch, project, boundary, boot)
+    with declared_entry_dependency_traversal_scope_8616() as outer:
+        outer.census_deadline = 0.0
+        outer.census_work_units = outer.census_work_limit + extra
+        _, evidence = probe.boot_call(project, HEAD, CALLSITE, 0x1080, managed=True)
+        assert evidence["census_summary"]["first_exhaustion"] is None
+        assert evidence["shared_work"] == {
+            "units": outer.census_work_units, "limit": outer.census_work_limit, "excess": extra,
+        }
