@@ -116,3 +116,44 @@ def test_raw_cache_binds_flag_policy_without_hit_counters():
             assert len(calls) == 4
     finally:
         flags._active_session.reset(token)
+
+
+def test_materialized_operand_invalidates_a_warm_native_import():
+    """Capstone's lazy operand copies can change without touching raw detail."""
+    project, boundary, calls, importer = _world()
+    decoded = boundary.blocks[0].instructions[0].insn
+    operand = decoded.operands[0]
+    raw = bytes(decoded._raw.detail.contents)
+    source = object()
+    cache = owner.RawBootNativeSurfaceCache8616()
+    request = owner.request_raw_boot_native_import_8616
+    request(cache, project, source, boundary, importer)
+    request(cache, project, source, boundary, importer)
+    assert len(calls) == cache.reuse_count == 1
+    operand.value.imm += 1
+    assert bytes(decoded._raw.detail.contents) == raw
+    request(cache, project, source, boundary, importer)
+    assert len(calls) == 2
+    assert cache.reuse_count == 1
+
+
+@pytest.mark.parametrize("field", ["bytes", "mnemonic", "op_str", "detail", "foreign_operand"])
+def test_decoded_key_rechecks_raw_fields_after_operand_materialization(field):
+    """The lazy operand snapshot must not replace checks of the original decoder."""
+    _, boundary, _, _ = _world()
+    row = boundary.blocks[0].instructions[0]
+    raw = row.insn._raw
+    before = owner._decoded_instruction_key_8616(row)
+    assert before is not None and row.insn.operands
+    if field == "bytes":
+        raw.bytes[0] ^= 1
+    elif field == "mnemonic":
+        raw.mnemonic = b"nop"
+    elif field == "op_str":
+        raw.op_str = b"changed"
+    elif field == "detail":
+        raw.detail.contents.arch.x86.operands[0].value.imm += 1
+    else:
+        row.insn.operands[0] = object()
+        assert owner._decoded_instruction_key_8616(row) is None
+    assert owner._decoded_instruction_key_8616(row) != before

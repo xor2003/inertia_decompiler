@@ -8,15 +8,17 @@ Owns typed Value, Address, Condition, instruction facts, and lossless normalizat
 Do not perform alias-state ownership, widening, lowering/materialization, structuring, rewrite, postprocess, or CLI/reporting work here
 """
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
 import json
+import operator
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import field
 from typing import Any, cast
 
-from capstone import CsInsn
+import cython
+from capstone import CsInsn, _cs_insn
+from capstone.x86 import X86Op
 
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.frontend.x86_16.frontend_capstone_block import DirectCapstoneBlock8616, DirectCapstoneInstruction8616
@@ -25,8 +27,6 @@ from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRang
 from .core import IRFunctionArtifact
 from .function_ir_registry import _existing_registry_8616
 from .raw_boot_blocked_prefix import _architecture_key_8616
-import dataclasses
-import operator
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -46,12 +46,12 @@ class RawBootNativeSurfaceRecord8616:
 class RawBootNativeSurfaceCache8616:
     """Request-local imports; a fresh resolution always starts empty."""
 
-    records: object = field(default_factory=dict)
+    records: dict[int, RawBootNativeSurfaceRecord8616] = field(default_factory=dict)
     reuse_count: cython.longlong = 0
 
 
 @cython.ccall
-def _json_key_8616(value: object) -> object:
+def _json_key_8616(value: object) -> str | None:
     """Snapshot owned JSON projections, refusing unknown object metadata."""
     try:
         return json.dumps(value, sort_keys=True, allow_nan=False)
@@ -59,15 +59,19 @@ def _json_key_8616(value: object) -> object:
         return None
 
 
+_RegistrySnapshot8616 = tuple[tuple[tuple[int, IRFunctionArtifact], ...], tuple[tuple[int, int, str], ...]]
+_SurfaceKey8616 = tuple[tuple[object, ...], tuple[object, ...]]
+
+
 @cython.ccall
 def _registry_snapshot_8616(
-    registry: object,
-) -> object:
+    registry: Mapping[int, IRFunctionArtifact] | None,
+) -> _RegistrySnapshot8616 | None:
     """Retain registry entries only with a JSON snapshot of every authority."""
-    snapshot: object
-    address: object
-    artifact: object
-    items = () if registry is None else tuple(sorted(tuple(registry.items())))
+    snapshot: str | None
+    address: int
+    artifact: IRFunctionArtifact
+    items = () if registry is None else tuple(sorted(registry.items()))
     snapshots: list[tuple[cython.longlong, cython.longlong, str]] = []
     for address, artifact in items:
         snapshot = _json_key_8616(artifact.to_dict())
@@ -86,19 +90,34 @@ def _decoded_instruction_key_8616(row: object) -> object:
     if type(decoded.insn) is not CsInsn:
         return None
     native = cast(Any, decoded.insn)  # Capstone ctypes details are an external mutable contract.
-    if not native._raw.detail:
+    raw = native._raw
+    if type(raw) is not _cs_insn or native._cs._diet or not native._cs._detail:
         return None
-    detail = bytes(native._raw.detail.contents)
+    detail = raw.detail
+    if not detail or not raw.id:
+        return None
+    # Snapshot the scalar header through op_str in one copy. Exclude the
+    # detail pointer itself so detached decodes bind by content, not address.
+    header = bytes(raw)[:_cs_insn.detail.offset]
+    # Capstone lazily copies the x86 operands. A consumer can edit this list
+    # independently of raw.detail, so both representations must be current.
+    operands = native.operands
+    if type(operands) is not list:
+        return None
+    payloads: list[bytes] = []
+    for operand in operands:
+        if type(operand) is not X86Op:
+            return None
+        payloads.append(bytes(operand))
     return (decoded.address, decoded.size, decoded.mnemonic, decoded.op_str,
-            native.id, native.address, native.size,
-            bytes(native.bytes), native.mnemonic, native.op_str, detail)
+            header, bytes(detail.contents), tuple(payloads))
 
 
 def _native_surface_key_8616(
     project: object, boundary: ExactFunctionRangeBoundary8616,
     importer: Callable[[object, ExactFunctionRangeBoundary8616], IRFunctionArtifact | None],
     *, raw_lift_only: cython.bint = False,
-) -> object:
+) -> _SurfaceKey8616 | None:
     """Bind bytes, decoded metadata, graph and native import producers.
 
     Returns the freshness key together with the identity-only authorities that
@@ -136,7 +155,7 @@ def _native_surface_key_8616(
         if operator.ne(len(mapped), block.size) or operator.ne(mapped, block.code):
             return None
         instructions: list[object] = []
-        for row in block.instructions:
+        for row in cast(tuple[DirectCapstoneInstruction8616, ...], block.instructions):
             instruction = _decoded_instruction_key_8616(row)
             if instruction is None:
                 return None
@@ -186,14 +205,14 @@ def _raw_continuation_input_key_8616(
 def _surface_key_8616(
     project: object, boundary: ExactFunctionRangeBoundary8616,
     importer: Callable[[object, ExactFunctionRangeBoundary8616], IRFunctionArtifact | None],
-) -> object:
+) -> _SurfaceKey8616 | None:
     """Add semantic registry freshness for finished artifacts, beyond raw lifts."""
-    native: object
-    snapshot: object
+    native: _SurfaceKey8616 | None
+    snapshot: _RegistrySnapshot8616 | None
     native = _native_surface_key_8616(project, boundary, importer)
     if native is None:
         return None
-    registry = _existing_registry_8616(project)
+    registry = cast(Mapping[int, IRFunctionArtifact] | None, _existing_registry_8616(project))
     snapshot = _registry_snapshot_8616(registry)
     if snapshot is None:
         return None
@@ -218,8 +237,8 @@ def request_raw_boot_native_import_8616(
     """
     artifact: object
     artifact_key: object
-    retained: object
-    snapshot: object
+    retained: RawBootNativeSurfaceRecord8616 | None
+    snapshot: _SurfaceKey8616 | None
     if should_abort is not None and should_abort():
         cache.records.pop(boundary.addr, None)
         return None
