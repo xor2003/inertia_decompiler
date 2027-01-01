@@ -73,7 +73,8 @@ def _recompute(boot: object) -> object:
 
 def _prefix_world(
     *, second_call: bool = False, returns: bool = True, nested: bool = False, joined: bool = False,
-    callee_code: bytes | None = None, services: bool = False, resize: bool = False,
+    callee_code: bytes | None = None, services: bool = False, resize: bool = False, child_code: bytes | None = None,
+    authenticated_memory: bool = False,
 ) -> tuple:
     """Retain genuine bytes, frontend census and raw native IR.
 
@@ -108,6 +109,8 @@ def _prefix_world(
         assert 0 < len(callee_code) <= 0x40 and not nested and returns
         image[0x40:0x40 + len(callee_code)] = callee_code
     image[0x80] = 0xC3
+    if child_code:
+        image[0x80:] = child_code + bytes(32)
     environment = ProgramEnvironment(
         psp_segment=0xF0, allocation=bytes(0x300),
         registers=tuple(
@@ -116,7 +119,7 @@ def _prefix_world(
         ),
         fs=0, gs=0,
     )
-    if services:
+    if services or authenticated_memory:
         from tests.ir.test_x86_16_declared_interrupt_boundary import _environment
 
         environment = replace(_environment(), psp_segment=0xF0, allocation=bytes(0x300))
@@ -130,7 +133,7 @@ def _prefix_world(
         code_ranges=(
             LinearRange(base, head_end - base),
             LinearRange(base + 0x40, len(callee_code) if callee_code else (5 if nested else 1)),
-            LinearRange(base + 0x80, 1),
+            LinearRange(base + 0x80, len(child_code) if child_code else 1),
         ),
     )
     arch = Arch86_16()
@@ -160,12 +163,24 @@ def _resolver(project: object):
 
 
 def _install(
-    monkeypatch: pytest.MonkeyPatch, project: object, boundary: object, boot: object, *, base: int = HEAD,
+    monkeypatch: pytest.MonkeyPatch, project: object, boundary: object, boot: object, *, base: int = HEAD, nested_end: int | None = None,
 ) -> owner.Real16InvocationSource8616:
     """Install the typed source and bind the exact boot-boundary seam."""
     index = build_boundary_direct_callsite_index_8616(
         boundary, direct_target_resolver=_resolver(project)
     )
+    if nested_end is not None:
+        from inertia.frontend.x86_16.frontend_direct_callsite_index import (
+            _boundary_instruction_address_8616,
+            build_decoded_direct_callsite_index_8616,
+        )
+
+        nested = exact_function_range_boundary_8616(project, base + 0x40, nested_end)
+        inner = build_boundary_direct_callsite_index_8616(nested, direct_target_resolver=_resolver(project), retain=False)
+        index = build_decoded_direct_callsite_index_8616(
+            index.caller_censuses + inner.caller_censuses, direct_target_resolver=_resolver(project),
+            instruction_address_resolver=_boundary_instruction_address_8616,
+        )
     source = owner.Real16InvocationSource8616(boot, _recompute, index)
     owner.install_real16_invocation_source_8616(project, source)
     original = owner._exact_boundary_for_8616
@@ -1161,3 +1176,27 @@ def test_managed_boot_admission_checks_the_fresh_census_once(monkeypatch):
         assert traversal.census_work_units > 0
         project.loader.memory.store(HEAD, b"\x90")
         assert not premise.complete
+
+
+@pytest.mark.parametrize(("amount", "limit", "jump", "proved"), [
+    (4, 0, "e1", True), (4, None, "e1", False), (65535, 0, "e1", False), (4, 256, "e1", False), (4, 0, "e2", False),
+])
+def test_nested_boot_guarded_register_return(monkeypatch, amount, limit, jump, proved):
+    """Require the transported return word and both stack guards before the outer RET."""
+    from inertia.ir import real16_boot_return as returns
+
+    caller = bytes.fromhex("c706b001") + (limit or 0).to_bytes(2, "little")
+    caller += b"\xb8" + amount.to_bytes(2, "little") + bytes.fromhex("e8340083c404c3")
+    child = bytes.fromhex("598bdc2bd8720a3b1eb00172048be3ff" + jump + "c3")
+    project, boundary, raw, boot = _prefix_world(callee_code=caller, child_code=child, authenticated_memory=limit is not None)
+    source = _install(monkeypatch, project, boundary, boot, nested_end=0x1040 + len(caller))
+    resolver = _resolver(project)
+    link = returns._descend(
+        project, returns.RawBootCallRequest8616(source, PREFIX_CALL, ()), raw, boundary, resolver,
+    )
+    assert link is not None
+    terminal = returns.prove_nested_boot_return_8616(project, link, resolver)
+    assert (terminal is not None and terminal.complete) is proved
+    if proved:
+        project.loader.memory.store(0x1090, b"\xe2")
+        assert not terminal.complete

@@ -5921,8 +5921,9 @@ def _helper_callee_surface_8616(
 
     A ``callee=None`` record carries no effect closure; its
     ``helper_evidence`` only certifies the byte-matched probe template's
-    identity and that its returning path writes no segment register. The
-    effects a consumer needs are derived from the authenticated body —
+    identity and that its returning path writes no segment register.
+    A raw boot child rebuilds its head from the original launch edge.
+    The effects a consumer needs are derived from the authenticated body —
     the identical premise-derived artifact/boundary pair the record's own
     chained-callee route imported — never from a name or a synthetic
     effect table. ``_deferred_declared_raw_callee_scope_8616`` re-runs
@@ -5957,11 +5958,17 @@ def _helper_callee_surface_8616(
     entry = proof.entry
     if type(entry) is not DecodedDirectCallsite8616 or entry.is_far:
         return Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
-    _binding, route, callee_scope = _deferred_declared_raw_callee_scope_8616(
-        ctx.project, proof.artifact, proof.boundary, proof.block,
-        proof.instruction, entry, proof.target_addr,
-        ctx.entry_call_preservations,
-    )
+    if type(ctx.chain) is Real16CallChainLink8616 and ctx.chain.parent.kind is Real16InvocationKind8616.RAW_BOOT_ENTRY_PATH:
+        from .real16_boot_return import boot_helper_scope_8616
+
+        callee_scope = boot_helper_scope_8616(ctx.project, ctx.chain, proof, ctx.entry_call_preservations)
+        route = _RawCalleeRoute8616.SCOPED_BODY
+    else:
+        _binding, route, callee_scope = _deferred_declared_raw_callee_scope_8616(
+            ctx.project, proof.artifact, proof.boundary, proof.block,
+            proof.instruction, entry, proof.target_addr,
+            ctx.entry_call_preservations,
+        )
     if (
         route is not _RawCalleeRoute8616.SCOPED_BODY
         or type(callee_scope) is not Real16InvocationDomain8616
@@ -6152,6 +6159,9 @@ def _simulate_helper_surface_8616(
     if isinstance(feasible, Real16InvocationFailure8616):
         return feasible
     scope_blocks, dead_edges = feasible
+    failure = _boot_helper_guard_failure_8616(ctx, artifact, returns, dead_edges)
+    if failure is not None:
+        return failure
     prior_rows = ctx.callee_return_rows
     ctx.callee_return_rows = tuple(return_rows)
     try:
@@ -6310,6 +6320,43 @@ def _retain_feasibility_bindings_8616(
         ctx.binding_verdicts.setdefault(key, _NativeBlockVerdict8616(twin, block, True))
 
 
+def _boot_helper_guard_failure_8616(
+    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact,
+    returns: frozenset[int], dead_edges: frozenset[tuple[int, int]],
+) -> Real16InvocationFailure8616 | None:
+    """Require one proven route to the register return, even when the return cone excludes a guard exit."""
+    if type(ctx.chain) is not Real16CallChainLink8616 or ctx.chain.parent.kind is not Real16InvocationKind8616.RAW_BOOT_ENTRY_PATH:
+        return None
+    ctx.work_units += len(artifact.blocks)
+    blocks = {block.addr: block for block in artifact.blocks}
+    current = artifact.function_addr
+    seen: set[int] = set()
+    while current not in returns:
+        if current in seen or current not in blocks:
+            return Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+        seen.add(current)
+        successors = blocks[current].successor_addrs
+        ctx.work_units += 1 + len(successors)
+        failure = _callee_resource_failure_8616(ctx)
+        if failure is not None:
+            return failure
+        live = tuple(target for target in successors if (current, target) not in dead_edges)
+        if len(live) != 1:
+            return Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+        current = live[0]
+    return _callee_resource_failure_8616(ctx)
+
+
+def _callee_feasibility_failure_8616(
+    ctx: _PathCensusContext8616, feasible: Real16EdgeFeasibility8616, helper_return: bool,
+) -> Real16InvocationFailure8616 | None:
+    """Keep resource stops primary and never reinstate an unreachable helper exit."""
+    failure = _callee_resource_failure_8616(ctx)
+    if failure is None and helper_return and feasible.target_unreachable:
+        return Real16InvocationFailure8616.CALLSITE_UNREACHABLE
+    return failure
+
+
 def _callee_feasible_scope_8616(
     ctx: _PathCensusContext8616, artifact: IRFunctionArtifact,
     returns: object, seed: _PathState8616,
@@ -6393,7 +6440,7 @@ def _callee_feasible_scope_8616(
             )
             ctx.work_units += feasible.work_units
             _retain_feasibility_bindings_8616(ctx, pairs, owned)
-            failure = _callee_resource_failure_8616(ctx)
+            failure = _callee_feasibility_failure_8616(ctx, feasible, helper_return)
             if failure is not None:
                 return failure
             if returns <= feasible.live_blocks and (dangerous is scope or feasible.infeasible_edges):

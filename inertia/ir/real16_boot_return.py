@@ -229,6 +229,53 @@ def _child_record(
     project: object, link: Real16CallChainLink8616, site: int,
     resolver: DirectCallTargetResolver8616, records: tuple[EntryDomainCallPreservation8616, ...],
 ) -> EntryDomainCallPreservation8616 | None:
+    """Prefer a verified helper certificate for a decoded indirect continuation before trying RET exits."""
+    request = _child_request(project, link, site, resolver, records)
+    if request is None:
+        return None
+    if request.callee_boundary.near_return_continuations is not None:
+        collected = owner.collect_entry_domain_call_preservations_8616(
+            project, link.callee_artifact, link.callee_boundary, direct_target_resolver=resolver,
+            selected_callsites=frozenset((site,)),
+        )
+        rows = cast("tuple[EntryDomainCallPreservation8616, ...]", collected)
+        if len(rows) == 1 and rows[0].failure is None and rows[0].helper_evidence is not None:
+            return rows[0]
+    candidates = _child_return_sites(request.callee_artifact)
+    return _prove_child_exit(project, candidates, request, resolver)
+
+
+def boot_helper_scope_8616(
+    project: object, link: Real16CallChainLink8616, proof: EntryDomainCallPreservation8616,
+    records: object,
+) -> Real16InvocationDomain8616 | None:
+    """Rebuild a helper entry from its exact boot caller before consuming any native effects."""
+    from functools import partial
+
+    from inertia.lowering.analysis_helpers import resolve_direct_call_target_from_instruction_8616
+
+    from .real16_invocation_domain import _construct_declared_chained_invocation_domain_8616
+
+    if type(records) is not tuple or any(type(record) is not owner.EntryDomainCallPreservation8616 for record in records):
+        return None
+    if proof.entry is None or proof.artifact is not link.callee_artifact or proof.boundary is not link.callee_boundary:
+        return None
+    resolver = partial(resolve_direct_call_target_from_instruction_8616, project)
+    checked = cast("tuple[EntryDomainCallPreservation8616, ...]", records)
+    request = _child_request(project, link, proof.entry.callsite_addr, resolver,
+                             tuple(record for record in checked if record is not proof))
+    if request is None or request.callsite != proof.entry or request.block is not proof.block:
+        return None
+    result = _construct_declared_chained_invocation_domain_8616(request)
+    if not isinstance(result, tuple) or len(result) != 2:
+        return None
+    return result[1] if type(result[1]) is Real16InvocationDomain8616 else None
+
+
+def _child_request(
+    project: object, link: Real16CallChainLink8616, site: int,
+    resolver: DirectCallTargetResolver8616, records: tuple[EntryDomainCallPreservation8616, ...],
+) -> _DeclaredCallChainConstruction8616 | None:
     """Construct the caller prefix only after the child binding checked its native bytes."""
     body, boundary = link.callee_artifact, link.callee_boundary
     pairs = [(b, i) for b in body.blocks for i in b.instrs
@@ -249,9 +296,6 @@ def _child_record(
         return None
     raw = real16_native_census_import_8616(project, bounds)
     if raw is None:
-        return None
-    candidates = _child_return_sites(raw)
-    if not candidates:
         return None
     if link.parent.kind is Real16InvocationKind8616.RAW_BOOT_ENTRY_PATH:
         caller = _RawBootChildConstruction8616(
@@ -275,10 +319,9 @@ def _child_record(
             project, block=block, instruction=instruction, decoded=row, factory=factory,
         )
 
-    request = _DeclaredCallChainConstruction8616(
+    return _DeclaredCallChainConstruction8616(
         caller, index, row, block, raw, bounds, bind,
     )
-    return _prove_child_exit(project, candidates, request, resolver)
 
 
 def _child_return_sites(body: IRFunctionArtifact) -> tuple[int, ...]:
