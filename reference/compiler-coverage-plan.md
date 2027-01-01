@@ -89,6 +89,34 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP189 Consume terminal service-loop branch observations, 1 January 2027
+
+b2821dabf. The isolated GP149 control repeated a 61-row known-bits
+transfer five times per service loop after scalar execution. Use
+the existing call-free terminal guard only when both successors
+either exit or enter the service block. The next service projects
+bits from its authenticated receipt. Require the identical block,
+entry and output. Unknown decisions and interior transfers retain
+the independent replay. Missing handles still refuse.
+
+The five-handle test used 2052 units before and now fits 2000.
+55 focused passed in 10.71s, 333 native in 158.76s and five installed
+in 5.29s. Scoped lint and ty passed. No full gate claim. On one
+installed worker 0x1634 --boot-call 0x129f --boot-managed proved in
+17.01s. Five affected censuses each saved 305 units, reducing 65135
+to 63610. Both 0x129f receipts retained 1927 raw, normalized,
+classified and materialized facts with no failures.
+
+Three GP149 managed 0x12b3 runs expired at callee_bytes for 0x12a2,
+starting at 6069, 3326 and 6069 local units. No proof or end-to-end
+speed claim. DENSW msc51-small conditional full_program DOS matched
+255/255 and dispatch 16/16. Both generated bodies match GP188 including
+three scalar calls. Return 254, store 2 and branch 1 each failed behavior
+comparison. Strict decompile_failed. Both suite exits 1. No new cell.
+Evidence .cache/agent-tool-output/cov-1224/gp189/ and .cache/gp189{,f}-dos/.
+
+18:12:11 to 18:30:22 CET, 18m11s wall including build and replay waits.
+
 ### GP188 Reuse independent REP shape and native block evidence, 1 January 2027
 
 bfb59a36d. Isolate GP149 with 0x1634 --boot-call 0x129f --boot-managed.

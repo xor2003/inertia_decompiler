@@ -13311,3 +13311,11 @@ postdos receipt has no scalar budget site. Do not carry over GP187's
 0x1370 attribution. Strict DOS retry retains call_preservation_unproved
 and terminal_jump_selector_window_unproved. The isolated passing
 0x129f probe does not establish 0x12b3 or full program acceptance.
+
+### GP189 Service-loop branch reuse
+
+The 0x129f control still proves all five DOS receipts and reduces
+shared work to 63610. GP149 0x12b3 remains deadline-limited with the
+last observed phase callee_bytes for 0x12a2. No later budget site
+confirmed. Strict DENSW still reports call_preservation_unproved and
+terminal_jump_selector_window_unproved. Keep full replay as the gate.

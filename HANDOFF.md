@@ -8,6 +8,15 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP189 (b2821dabf). Service-loop terminal guard saves 1525 units on
+the 0x129f control. Native 333 passed. GP149 0x12b3 expired three
+times on 0x12a2. Inspect .cache/agent-tool-output/cov-1224/gp189/
+trace2.log for remaining intermediate transfers. Check whether the
+bound scalar direction tracker can supply the complete bit exit for
+a read-only branch. Require the same incoming state, exact typed rows
+and all memory effects. Retain fallback for inherited carry, loads,
+stores and unknown transitions. Strict DENSW remains open.
+
 GP188 (bfb59a36d). Isolate 0x1634 --boot-call 0x129f --boot-managed
 on GP149. This proves in 12s installed, 410 fewer shared units. Inspect
 .cache/agent-tool-output/cov-1224/gp188/{verdict.log,postdos.json}.
