@@ -234,6 +234,7 @@ def _boot_launch(tmp_path, code):
     binary.write_bytes(data)
     launch = _test_launch(tmp_path, bytes(data))
     boot = launch.program_boot(binary)
+    assert boot is not None
     receipt = write_launch_receipt(tmp_path, launch, boot)
     root = boot.entry.linear()
     return binary, receipt, root
@@ -644,3 +645,44 @@ def test_independent_child_record_preserves_selector_refusal(monkeypatch, code, 
         assert status is probe.BootCallStatus.INDEPENDENT_RECORD_PROVED
         assert evidence["materialized_count"] == 1
         assert evidence["binding_failure"] is None
+
+
+def test_native_entry_switch_proposal_cannot_supply_a_boundary_witness(monkeypatch):
+    """Even a valid table under one selector cannot certify the entire near-call window."""
+    from inertia.frontend.x86_16.near_call_entry_context import NativeNearCallEntryFailure8616
+    from tests.ir.test_raw_boot_call_prefix import _VALID_SWITCH, _install, _prefix_world
+
+    caller = bytes.fromhex("e8d1ff e8ceff c3")
+    project, boundary, _, boot = _prefix_world(
+        callee_code=caller, earlier_leaf=bytes.fromhex("31c0e88700eb65"),
+        child_code=_VALID_SWITCH, authenticated_memory=True,
+    )
+    _install(monkeypatch, project, boundary, boot, nested_end=0x1040 + len(caller))
+    status, report = probe.native_entry(project, 0x1014, 0x100)
+    assert status is probe.NativeEntryStatus.PROVISIONAL
+    assert report["provisional_edges"] == 2
+    assert isinstance(report["incoming"], list)
+    assert isinstance(report["preparation"], dict)
+    assert [r["site"] for r in report["incoming"]] == [0x1040, 0x1043]
+    assert report["incoming"][0]["selector_high"] == 0x101
+    assert report["preparation"]["entry_refusal"]["failure"] == NativeNearCallEntryFailure8616.BOUNDARY_WITNESS_UNAVAILABLE
+    assert probe.native_entry(project, 0x1014, 0x101)[0] is probe.NativeEntryStatus.NO_BOUNDARY
+    assert probe.native_entry(project, 0x1015, 0x100)[0] is probe.NativeEntryStatus.NO_INCOMING
+
+
+def test_native_entry_cli_distinguishes_preparation_from_boot_replay(tmp_path, monkeypatch, capsys):
+    """An indexed backward jump to a RET is a private preparation. Missing entries cannot pass."""
+    import json
+    import sys
+
+    binary, receipt, root = _boot_launch(tmp_path, bytes.fromhex("e80a00c3 c3 9090909090909090 ebf5"))
+    argv = ["repro", str(binary), str(receipt), hex(root + 13), "--native-entry"]
+    monkeypatch.setattr(sys, "argv", argv)
+    assert probe.main() == 0
+    report = json.loads(capsys.readouterr().out)["native_entry"]
+    assert report["status"] == probe.NativeEntryStatus.PREPARED
+    assert report["preparation"]["conditional_only"] is True
+    assert report["incoming"][0]["site"] == root
+    argv[3] = hex(root + 5)
+    assert probe.main() == 1
+    assert json.loads(capsys.readouterr().out)["native_entry"]["status"] == probe.NativeEntryStatus.NO_INCOMING

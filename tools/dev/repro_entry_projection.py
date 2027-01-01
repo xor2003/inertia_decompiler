@@ -312,6 +312,71 @@ def _prove_boot_return_status(
     return (BootCallStatus.CHILD_BOUND if record is not None else BootCallStatus.REFUSED), sites
 
 
+class NativeEntryStatus(StrEnum):
+    """Separate exact preparation from selector-dependent decoding experiments."""
+
+    NO_SOURCE = "no_source"
+    NO_INCOMING = "no_incoming"
+    NO_BOUNDARY = "no_boundary"
+    PROVISIONAL = "provisional"
+    REFUSED = "refused"
+    PREPARED = "prepared"
+
+
+def _near_window(
+    source: Real16InvocationSource8616, row: DecodedDirectCallsite8616, address: int,
+) -> dict[str, object]:
+    """Expose the native CALL interval independently of any boot selector hypothesis."""
+    from inertia.frontend.x86_16.near_call_selector_window import (
+        NearCallSelectorWindow8616,
+        project_near_call_selector_window_8616,
+    )
+    from inertia.ir.entry_domain_call_preservation import prove_near_call_frame_premise_8616
+
+    frame = prove_near_call_frame_premise_8616(row, source.callsite_index, address)
+    details: dict[str, object] = {"caller": row.caller_start, "site": row.callsite_addr, "frame_bound": frame is not None}
+    if frame is not None:
+        window = project_near_call_selector_window_8616(frame)
+        if isinstance(window, NearCallSelectorWindow8616):
+            details.update(selector_low=window.selector_low, selector_high=window.selector_high)
+        else:
+            details["window_failure"] = window.failure
+    return details
+
+
+def native_entry(
+    project: Project, address: int, selector: int,
+) -> tuple[NativeEntryStatus, dict[str, object]]:
+    """Reproduce worker preparation and isolate missing switch witnesses without accepting provisional edges."""
+    from inertia.frontend.x86_16.frontend_function_boundary import mapped_entry_function_boundary_8616
+    from inertia.frontend.x86_16.frontend_switch_inventory import mapped_switch_edges_8616
+    from inertia.ir import entry_domain_call_preservation as owner
+    from inertia.ir.near_call_entry_pipeline import _incoming_rows_8616, prepare_near_call_entry_pipeline_8616
+
+    source = owner._invocation_premise_source_8616(project)
+    if source is None:
+        return NativeEntryStatus.NO_SOURCE, {}
+    rows = _incoming_rows_8616(source, address)
+    if not rows:
+        return NativeEntryStatus.NO_INCOMING, {}
+    report: dict[str, object] = {"incoming": [_near_window(source, row, address) for row in rows]}
+    boundary = owner._exact_boundary_for_8616(project, address)
+    if boundary is None:
+        edges = mapped_switch_edges_8616(project, address, selector)
+        report.update(selector_hypothesis=selector, provisional_edges=len(edges))
+        if not edges:
+            return NativeEntryStatus.NO_BOUNDARY, report
+        boundary = mapped_entry_function_boundary_8616(project, address, conditional_edges=edges)
+        if boundary is None:
+            return NativeEntryStatus.NO_BOUNDARY, report
+    result = prepare_near_call_entry_pipeline_8616(project, boundary)
+    report["preparation"] = result.to_dict()
+    if boundary.conditional_edges:
+        return NativeEntryStatus.PROVISIONAL, report
+    return (NativeEntryStatus.PREPARED if result.entry is not None else NativeEntryStatus.REFUSED), report
+
+
+
 def _boot_edge(
     source: Real16InvocationSource8616, root: int, site: int, target: int,
 ) -> DecodedDirectCallsite8616 | None:
@@ -489,6 +554,8 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("declaration", type=Path)
     parser.add_argument("address", type=lambda value: int(value, 0))
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--native-entry", action="store_true",
+                      help="Check indexed near CALL windows and worker preparation without boot replay.")
     mode.add_argument("--boot-call", type=lambda value: int(value, 0), metavar="SITE",
                       help="Prove the boot prefix to SITE calling the exact address argument.")
     mode.add_argument("--tail-premise", action="store_true",
@@ -557,6 +624,11 @@ def main() -> int:
         "declaration": str(args.declaration), "declaration_sha256": declaration_digest,
         "address": args.address,
     }
+    if args.native_entry:
+        verdict, report = native_entry(project, args.address, boot.entry.segment)
+        result = {"status": verdict, **report}
+        print(json.dumps({**context, "elapsed_s": perf_counter() - started, "native_entry": result}, sort_keys=True))
+        return 0 if verdict is NativeEntryStatus.PREPARED else 1
     if args.boot_call is not None:
         status, domain = boot_call(
             project, boot.entry.linear(), args.boot_call, args.address,
