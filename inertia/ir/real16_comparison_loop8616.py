@@ -11,9 +11,9 @@ Responsibility: preserve visit-specific state in bounded comparison and counted 
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from inertia.frontend.x86_16.frontend_repeated_compare8616 import repeated_comparison_encoding_8616
 from inertia.ir import real16_edge_feasibility8616 as edge
@@ -38,6 +38,7 @@ class ComparisonLoop8616:
     outgoing: frozenset[tuple[int, int]]
     counted: bool = False
     visit_limit: int | None = None
+    copy_cycle: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,20 +150,21 @@ def _loop_component_8616(
     leaving = {(a, b) for a in members for b in forward[a] if b not in members}
     if len(entering) != 1:
         return None
+    copies: set[int] = set()
     if counted:
         if len(leaving) != 1 or ctx.stop_block_addr in members:
             return None
-        if not all(_counted_member_8616(ctx, blocks[a]) for a in sorted(members)):
+        if not all(_counted_member_8616(ctx, blocks[a], copies) for a in sorted(members)):
             return None
     elif not all(_read_only_member(ctx, blocks[a], stop) for a in sorted(members)):
         return None
     predecessor, header = entering.pop()
-    return ComparisonLoop8616(members, predecessor, header, frozenset(leaving), counted)
+    return ComparisonLoop8616(members, predecessor, header, frozenset(leaving), counted, copy_cycle=bool(copies))
 
 
-def _counted_member_8616(ctx: domain._PathCensusContext8616, block: IRBlock) -> bool:
+def _counted_member_8616(ctx: domain._PathCensusContext8616, block: IRBlock, copies: set[int]) -> bool:
     """Require scalar rows and a terminal branch; loads must precede this block's stores."""
-    stored = False
+    loaded = stored = False
     ctx.work_units += len(block.instrs)
     for index, row in enumerate(block.instrs):
         if row.addr is None or row.addr not in ctx.machine_bytes or row.op in ("CALL", "RET"):
@@ -171,7 +173,10 @@ def _counted_member_8616(ctx: domain._PathCensusContext8616, block: IRBlock) -> 
             return False
         if row.op == "CJMP" and index != len(block.instrs) - 1:
             return False
+        loaded |= row.op == "LOAD"
         stored |= row.op == "STORE"
+    if loaded and stored and block.addr in block.successor_addrs:
+        copies.add(block.addr)
     return True
 
 
@@ -323,11 +328,96 @@ def _counted_visits_8616(
     return tuple(visits)
 
 
+def _scalar_visit_8616(
+    ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
+    entry: domain._PathState8616,
+) -> tuple[domain._PathState8616, int] | None:
+    """Use the bound scalar transfer's own known bits for its terminal branch."""
+    if not block.instrs:
+        return None
+    prefix = domain._prepare_ordinary_path_block_8616(ctx, artifact, block, entry, None)
+    if not isinstance(prefix, domain.FusedCallerPrefix8616):
+        return None
+    transfer = domain._resume_path_block_8616(ctx, artifact, block, prefix, None)
+    if isinstance(transfer, domain.Real16InvocationFailure8616):
+        return None
+    ctx.work_units += len(block.successor_addrs)
+    terminal = block.instrs[-1]
+    selected: list[int | None] = []
+    if terminal.op == "CJMP":
+        selected.append(edge._cjmp_live_successor_8616(
+            terminal, block.successor_addrs, prefix.direction.registers, prefix.direction.tmps,
+        ))
+    successors = _selected_edges_8616(block, True, selected)
+    return (transfer, successors[0]) if len(successors) == 1 else None
+
+
+def _scalar_itinerary_8616(
+    ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, blocks: Mapping[int, IRBlock],
+    loop: ComparisonLoop8616, exact: domain._PathState8616, excluded: Collection[tuple[int, int]],
+) -> ComparisonLoopExit8616 | None:
+    """Accumulate only private states until every member and the unique exit are proven."""
+    address = loop.header
+    states: dict[int, domain._PathState8616] = {}
+    for _ in range(domain._PATH_STATE_ITERATION_LIMIT_8616):
+        ctx.work_units += 1
+        if domain._census_resource_failure_8616(ctx) is not None:
+            return None
+        visit = _scalar_visit_8616(ctx, artifact, blocks[address], exact)
+        if visit is None or (address, visit[1]) in excluded:
+            return None
+        exact, successor = visit
+        prior = states.get(address)
+        states[address] = exact if prior is None else domain._meet_path_state_8616((prior, exact))
+        if successor not in loop.members:
+            if states.keys() == loop.members and (address, successor) in loop.outgoing:
+                return ComparisonLoopExit8616(states, exact, (address, successor))
+            return None
+        address = successor
+    return None
+
+
+def _private_copy_walk_8616(
+    ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, blocks: Mapping[int, IRBlock],
+    loop: ComparisonLoop8616, entry: domain._PathState8616, excluded: Collection[tuple[int, int]],
+) -> ComparisonLoopExit8616 | domain.Real16InvocationFailure8616 | None:
+    """Stage scalar evidence in a call-free counted component. Charge even abandoned work."""
+    scratch = replace(
+        ctx, raw_facts=set(), normalized_facts=set(), classified_facts=set(), materialized_facts=set(),
+        scratch_writes=[] if ctx.scratch_writes is not None else None, first_failure_site=None, budget_site=None,
+    )
+    result = _scalar_itinerary_8616(scratch, artifact, blocks, loop, entry, excluded)
+    # Charge the ledger publication once per distinct row, including revisited blocks.
+    ctx.work_units = scratch.work_units
+    if result is not None:
+        ctx.work_units += len(cast(set[tuple[int, int]], scratch.raw_facts))
+    ctx.accounted_work_units = scratch.accounted_work_units
+    failure = domain._census_resource_failure_8616(ctx)
+    if failure is not None:
+        ctx.budget_site = scratch.budget_site
+        return failure
+    if result is None:
+        return None
+    for target, source in (
+        (ctx.raw_facts, scratch.raw_facts), (ctx.normalized_facts, scratch.normalized_facts),
+        (ctx.classified_facts, scratch.classified_facts), (ctx.materialized_facts, scratch.materialized_facts),
+    ):
+        cast(set[tuple[int, int]], target).update(cast(set[tuple[int, int]], source))
+    ctx.checked_stores = scratch.checked_stores
+    if ctx.scratch_writes is not None and scratch.scratch_writes is not None:
+        ctx.scratch_writes.extend(scratch.scratch_writes)
+    return result
+
+
 def walk_comparison_loop_8616(
     ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, blocks: Mapping[int, IRBlock],
     loop: ComparisonLoop8616, entry: domain._PathState8616, excluded: Collection[tuple[int, int]],
 ) -> ComparisonLoopExit8616 | domain.Real16InvocationFailure8616 | None:
     """Preflight writable loops before committing any evidence from their scalar transfer."""
+    if loop.counted and loop.copy_cycle:
+        private = _private_copy_walk_8616(ctx, artifact, blocks, loop, entry, excluded)
+        if private is not None:
+            return private
     visits = _counted_visits_8616(ctx, artifact, blocks, loop, entry, excluded) if loop.counted else None
     if isinstance(visits, domain.Real16InvocationFailure8616):
         return visits

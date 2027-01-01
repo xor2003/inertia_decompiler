@@ -829,6 +829,7 @@ def test_counted_scalar_copy_proves_each_branch_once(monkeypatch: pytest.MonkeyP
     """The private itinerary already resolved the scalar visits before replaying stores."""
     from inertia.ir import real16_comparison_loop8616 as loops
 
+    monkeypatch.setattr(loops, "_private_copy_walk_8616", lambda *_: None)
     evaluate = loops._branch_successors
     visits = []
 
@@ -857,6 +858,7 @@ def test_counted_divergent_read_rechecks_the_remaining_branches(monkeypatch: pyt
     """A changed input invalidates the suffix even when the first successor still agrees."""
     from inertia.ir import real16_comparison_loop8616 as loops
 
+    monkeypatch.setattr(loops, "_private_copy_walk_8616", lambda *_: None)
     preflight = loops._counted_visits_8616
     evaluate = loops._branch_successors
     expected = []
@@ -882,3 +884,59 @@ def test_counted_divergent_read_rechecks_the_remaining_branches(monkeypatch: pyt
     point = _counted_copy_point(2)
     assert point.complete, point.failure
     assert expected and [addr for addr in replayed if addr in expected] == expected
+
+
+def test_counted_copy_uses_bound_scalar_guards(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A writable copy can prove its own exit without evaluating the copy block twice."""
+    from inertia.ir import real16_comparison_loop8616 as loops
+
+    duplicate = []
+    evaluate = loops._branch_successors
+
+    def record(context, artifact, block, bits, effect, reads=None):
+        if block.addr in block.successor_addrs and any(row.op == "STORE" for row in block.instrs):
+            duplicate.append(block.addr)
+        return evaluate(context, artifact, block, bits, effect, reads)
+
+    monkeypatch.setattr(loops, "_branch_successors", record)
+    point = _counted_copy_point(2)
+    assert point.complete, point.failure
+    assert dict(point.callsite_call_state)["di"] == 0x303
+    assert not duplicate
+
+
+def test_counted_private_copy_discards_incomplete_ledger(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Abandon after stores and compare the conventional walk with the fused result."""
+    from inertia.ir import real16_comparison_loop8616 as loops
+
+    direct = _counted_copy_point(2)
+    private = loops._private_copy_walk_8616
+    walk = loops._scalar_itinerary_8616
+    staged = []
+
+    def abandon(ctx, *args):
+        before = ctx.checked_stores
+        result = walk(ctx, *args)
+        assert result is not None
+        assert ctx.raw_facts == ctx.normalized_facts == ctx.classified_facts == ctx.materialized_facts
+        staged.append(ctx.checked_stores - before)
+        return None
+
+    def verify_rollback(ctx, *args):
+        def evidence():
+            return (ctx.checked_stores, ctx.failures, ctx.first_failure_site, tuple(ctx.scratch_writes or ()),
+                    *(frozenset(rows) for rows in (ctx.raw_facts, ctx.normalized_facts, ctx.classified_facts, ctx.materialized_facts)))
+
+        before, work = evidence(), ctx.work_units
+        result = private(ctx, *args)
+        assert result is None and evidence() == before
+        assert ctx.work_units > work
+        return result
+
+    monkeypatch.setattr(loops, "_private_copy_walk_8616", verify_rollback)
+    monkeypatch.setattr(loops, "_scalar_itinerary_8616", abandon)
+    fallback = _counted_copy_point(2)
+    assert staged and min(staged) > 0
+    assert direct.complete and fallback.complete
+    assert direct.callsite_call_state == fallback.callsite_call_state
+    assert direct.callsite_memory == fallback.callsite_memory
