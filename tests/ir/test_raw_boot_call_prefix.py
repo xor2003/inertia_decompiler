@@ -1137,3 +1137,24 @@ def _vary_prefix_evidence(project, data, services, mutation, resize):
     elif mutation == "ledger":
         data.context.callsite_memory.apply_write(0x1110, 1, b"*")
     return services
+
+
+def test_managed_boot_admission_checks_the_fresh_census_once(monkeypatch):
+    """Admit only the current request's successful census, then recheck live bytes."""
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    project, boundary, _body, boot = _prefix_world()
+    source = _install(monkeypatch, project, boundary, boot)
+    with declared_entry_dependency_traversal_scope_8616() as traversal:
+        premise = owner._raw_boot_invocation_premise_8616(
+            project, HEAD, PREFIX_CALL, source, owner._PremiseResolution8616(),
+        )
+        assert premise is not None and premise.failure is None
+        before = traversal.census_work_units
+        assert before > 0 and premise.complete
+        assert traversal.census_work_units == before
+    with declared_entry_dependency_traversal_scope_8616() as traversal:
+        assert premise.complete
+        assert traversal.census_work_units > 0
+        project.loader.memory.store(HEAD, b"\x90")
+        assert not premise.complete

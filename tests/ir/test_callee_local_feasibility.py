@@ -400,3 +400,21 @@ def test_scoped_callee_bytes_do_not_export_mutable_term_comparisons(tmp_path: Pa
     right = replace(block, successor_addrs=list(block.successor_addrs))
     assert owner._ctx_bound_native_block_8616(ctx, left, right, None)
     assert not ctx.binding_verdicts[id(left), id(right), None].immutable_pair
+
+
+def test_indirect_return_cone_requires_closed_matching_control() -> None:
+    """Use only authenticated cuts on identical graphs with a live unique return."""
+    from inertia.ir.core import IRBlock, IRFunctionArtifact
+
+    edges = {10: (20, 30), 20: (10, 40), 30: (50,), 40: (), 50: (30,)}
+    artifact = IRFunctionArtifact(10, tuple(IRBlock(n, successor_addrs=out) for n, out in edges.items()))
+
+    def cone(cuts, projection=edges):
+        return owner._indirect_return_cone_8616(artifact, projection, frozenset(cuts), 40)
+
+    assert cone([(10, 30)]) == frozenset({10, 20, 40})
+    assert cone([]) is None  # A reachable cycle has no edge to the return.
+    assert cone([(20, 40)]) is None
+    assert cone([(10, 30), (20, 50)]) is None
+    assert cone([(10, 30)], {**edges, 10: (20,)}) is None
+    assert cone([(10, 30)], {**edges, 20: (60,)}) is None

@@ -1462,6 +1462,7 @@ def _prove_boot_surface_8616(
         project, RawBootEntrySurface8616(artifact, boundary), callsite_addr,
         boot=source.boot, boot_recompute=source.boot_recompute,
         declared_services=source.declared_services, entry_call_preservations=initial_records,
+        admit_fresh=resolution is not None,
     )
     if allow_call_records:
         premise = _retry_raw_boot_call_prefix_8616(
@@ -1598,6 +1599,7 @@ def _retry_raw_boot_call_prefix_8616(
             project, RawBootEntrySurface8616(artifact, boundary), callsite_addr,
             boot=source.boot, boot_recompute=source.boot_recompute,
             entry_call_preservations=records, declared_services=source.declared_services,
+            admit_fresh=resolution is not None,
         )
     return premise
 

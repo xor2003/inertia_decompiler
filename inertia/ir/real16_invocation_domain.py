@@ -6481,17 +6481,77 @@ def _callee_entry_capture_matches_8616(
             and snapshot_path_memory_8616(seed.memory) == parent.callsite_memory)
 
 
+def _indirect_return_cone_8616(
+    artifact: IRFunctionArtifact, projected: Mapping[int, tuple[int, ...]],
+    cuts: frozenset[tuple[int, int]], terminal: int,
+) -> frozenset[int] | None:
+    """Restrict identical closed CFGs to the authenticated paths to one return."""
+    raw = {block.addr: block.successor_addrs for block in artifact.blocks}
+    head = artifact.function_addr
+    if (len(raw) != len(artifact.blocks) or raw != projected or head not in raw
+            or raw.get(terminal) != () or not cuts):
+        return None
+    if any(dst not in raw.get(src, ()) for src, dst in cuts):
+        return None
+    forward: dict[int, list[int]] = {addr: [] for addr in raw}
+    reverse: dict[int, list[int]] = {addr: [] for addr in raw}
+    for src, destinations in raw.items():
+        for dst in destinations:
+            if dst not in raw:
+                return None
+            if (src, dst) not in cuts:
+                forward[src].append(dst)
+                reverse[dst].append(src)
+    live = _head_reachable_blocks_8616(forward, head)
+    if terminal not in live or not live <= _head_reachable_blocks_8616(reverse, terminal):
+        return None
+    return frozenset(live)
+
+
 def _bound_return_partition_8616(
     ctx: _PathCensusContext8616, proof: _BoundaryProof8616,
     callee: SegmentEffectClosureResult8616, seed: _PathState8616,
-) -> ScopedFunctionCFGProjection8616 | Real16InvocationFailure8616 | None:
-    """Use a native return partition only at the original call with the identical seed."""
+) -> tuple[ScopedFunctionCFGProjection8616, frozenset[int]] | Real16InvocationFailure8616 | None:
+    """Reuse a return census only for its original call and transported state."""
+    from .scoped_indirect_target_view import ScopedIndirectTargetView8616
     from .scoped_return_reachability import ScopedNativeReturnView8616
 
     view = callee.coverage.scoped_view
-    if type(view) is not ScopedNativeReturnView8616:
+    if type(view) is ScopedNativeReturnView8616:
+        result = _authenticate_return_partition_8616(ctx, proof, callee, seed, view.invocation_scope)
+        if isinstance(result, Real16InvocationFailure8616):
+            return result
+        return result, frozenset(result.successors)
+    if type(view) is not ScopedIndirectTargetView8616 or callee.callsite_addrs:
         return None
     scope = view.invocation_scope
+    if (type(scope) is not Real16InvocationDomain8616 or scope is not callee.state.invocation_scope
+            or not scope.infeasible_edges or not scope.complete):
+        return None
+    result = _authenticate_return_partition_8616(ctx, proof, callee, seed, scope)
+    if isinstance(result, Real16InvocationFailure8616):
+        return None
+    # The indirect view proves control only. Charge both graph walks and
+    # check the full raw edge map before using any cut from the return.
+    ctx.work_units += 2 * (len(result.successors) + sum(map(len, result.successors.values()))) + len(scope.infeasible_edges)
+    terminal, = cast(tuple[int, ...], callee.return_block_addrs)
+    live = _indirect_return_cone_8616(
+        callee.coverage.artifact, result.successors, frozenset(scope.infeasible_edges), terminal,
+    )
+    return None if live is None else (result, live)
+
+
+def _authenticate_return_partition_8616(
+    ctx: _PathCensusContext8616, proof: _BoundaryProof8616,
+    callee: SegmentEffectClosureResult8616, seed: _PathState8616, scope: Real16InvocationDomain8616,
+) -> ScopedFunctionCFGProjection8616 | Real16InvocationFailure8616:
+    """Require the exact crossing, parent, services, native projection and sole return."""
+    from .scoped_indirect_target_view import ScopedIndirectTargetView8616
+    from .scoped_return_reachability import ScopedNativeReturnView8616
+
+    view = callee.coverage.scoped_view
+    if type(view) is not ScopedNativeReturnView8616 and type(view) is not ScopedIndirectTargetView8616:
+        return Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
     chain = scope.chain
     if type(chain) is not Real16CallChainLink8616 or ctx.crossing_row is None:
         return Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
@@ -6549,11 +6609,12 @@ def _simulate_callee_8616(
         if isinstance(order, Real16InvocationFailure8616):
             return order
         transfer_order = order
-    projection = _bound_return_partition_8616(ctx, proof, callee, seed)
-    if isinstance(projection, Real16InvocationFailure8616):
-        return projection
-    scoped_partition = projection is not None
-    if projection is None:
+    partition = _bound_return_partition_8616(ctx, proof, callee, seed)
+    if isinstance(partition, Real16InvocationFailure8616):
+        return partition
+    scoped_partition = partition is not None
+    if partition is None:
+        projection = None
         feasible = _callee_feasible_scope_8616(
             ctx, artifact, frozenset(callee.return_block_addrs), seed,
             transfer_order=transfer_order,
@@ -6562,7 +6623,7 @@ def _simulate_callee_8616(
             return feasible
         scope, dead_edges = feasible
     else:
-        scope = frozenset(projection.successors)
+        projection, scope = partition
         dead_edges = frozenset(cast(Real16InvocationDomain8616, projection.scope).infeasible_edges)
     return_rows = _projected_callee_return_rows_8616(callee, projection)
     if return_rows is None:
@@ -12920,8 +12981,14 @@ def prove_real16_raw_boot_invocation_domain_8616(
     boot_recompute: Callable[[object], object] | None,
     entry_call_preservations: Sequence[object] = (),
     declared_services: Sequence[DeclaredInterruptService8616] = (),
+    admit_fresh: bool = False,
 ) -> Real16InvocationDomain8616:
-    """Census authenticated raw startup facts without publishing pending edges."""
+    """Census raw startup facts without publishing pending edges.
+
+    Managed intake can request immediate traversal admission of the
+    just-derived evidence. Consumers must still check completeness,
+    which rechecks live inputs and replays outside this traversal.
+    """
     records = tuple(entry_call_preservations)
     services = tuple(declared_services)
     derived = _derive_invocation_domain_8616(
@@ -12930,10 +12997,13 @@ def prove_real16_raw_boot_invocation_domain_8616(
         declared_services=services,
         prefix_capture=_raw_service_prefix_candidate_8616(services),
     )
-    return _domain_from_derivation_8616(
+    domain = _domain_from_derivation_8616(
         project, None, callsite_addr, boot, boot_recompute, (), records,
         services, Real16InvocationKind8616.RAW_BOOT_ENTRY_PATH, surface, derived,
     )
+    if admit_fresh and domain.failure is None and _retained_domain_kind_bound_8616(domain):
+        domain._complete_with_fresh_derivation_8616(derived)
+    return domain
 
 
 @cython.ccall
