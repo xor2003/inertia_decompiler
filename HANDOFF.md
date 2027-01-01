@@ -8,6 +8,17 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP206 (3b1459196). The GP203 child-prefix command now proves
+0x11c8 (41.46s, 1306/1306, installed.json). Keep the independent
+negative control. Next run the same GP141f command replacing
+--boot-child 0x11c8 --boot-child-prefix with --boot-return, retaining
+--boot-with-prefix. gp206/with-prefix.json row 20 reports
+census_work_exceeded inside 0x1110 at 0x1172 row 17 while checking
+the outer 0x1225 exit. Local 20001/20000, shared 127080/128000
+there. Later shared exhaustion and deadline are separate. Measure
+repeated native body binding per loop before replaying the suite.
+Tests now cover overwrites before dispatch and by a returning arm.
+
 GP205 (5ecabe799). _cross_live_boot_body_8616 now allows verified
 probe calls within the live near frame. The conditional dispatch is
 still a separate obligation. See gp205/test_switch.py for a small

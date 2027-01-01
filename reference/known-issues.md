@@ -13465,3 +13465,12 @@ A closed body can now execute its verified nested probe. DENSW
 still requires authenticated switch coverage before entering the
 body. GP205 test_switch.py isolates the two-arm dispatch and
 the table mutation. The GP205 installed ledger remains unchanged.
+
+### GP206 DENSW child coverage and enclosing return
+
+Live child prefix now succeeds at 0x11c8 with the nested probe and
+guarded table. Full return still exhausts the census. The first
+resource site in gp206/with-prefix.json is 0x1172 row 17, inside the
+switch while proving 0x1225. Inspect repeated binding and transfer
+work without dropping return paths or increasing budgets. Require
+the enclosing return and strict DOS replay to close the issue.

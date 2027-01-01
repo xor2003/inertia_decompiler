@@ -89,6 +89,53 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP206 Check guarded dispatch under the current boot frame, 1 January 2027
+
+3b1459196. Evidence .cache/agent-tool-output/cov-1224/gp206/. Decode provisional
+switch edges only after binding the near call. Require one guard
+predecessor, matching native graph and pending terminal, and validate
+all indices against the joined guard memory before exporting any exit.
+Keep the outer CALL pending during index replay. Merge all child facts,
+including partial failures. Reuse the last result only within a census
+after checking the selector, table address, guard, IR block, words and
+every live table byte. Both an earlier overwrite and a write on an arm
+invalidate the proof. No raw refusal removed.
+
+The valid two-arm case failed first. On GP141f DENSW unoptimized
+replay checked two visits then hit 20027/20000 units. The memory check
+now scans exact canonical ledgers smaller than the manifest even when
+an immutable root arrived without cached bounds. Tests previously spent
+473 and 464 units on the tracked and prebuilt maps. Both now stay
+within their test limits, including controls for interior writes.
+Three visits then fit, but a fourth hit 20001. The census-local
+dispatch check saved repeated index transfer while retaining byte checks.
+No budget change.
+
+Architecture passed. Scoped lint-iteration and ty still fail, respectively
+24 to 22 and 629 to 618 diagnostics versus e345c64b9 with no added
+diagnostics after location normalization. The 11-file development run
+passed 459 tests (227.36s). The first native build rejected an import
+order edit during compilation. Rebuild required before activation.
+Rebuilt and verified the native receipts. Native 459 passed (175.98s),
+one warning in each run. GP141f installed child prefix exit 0 in
+41.46s. At 0x11c8 raw/normalized/classified/materialized/failed
+1306/1306/1306/1306/0, local 19574/20000, shared 126653/128000.
+The enclosing --boot-return --boot-with-prefix replay remains refused
+(50.86s, exit 1). Its first resource failure is local work 20001 at
+0x1110 block 0x1172 row 17 during 0x11a0 -> 0x1225, then shared
+work 128945 and deadline. See installed.json and with-prefix.json.
+
+Independent child still refuses selector_window_unproved (1/1/0/0/1).
+DOS dense_switch@msc51-small conditional full_program passed 255/255
+in .cache/gp206-dos (113.46s). Both C bodies identical to GP205, three
+scalar dispatch calls, 16/16 inputs matched. RET, STORE and BRANCH
+correctly failed at 254, 2 and 1. Strict .cache/gp206f-dos (63.97s)
+still reports call_preservation_unproved and
+terminal_jump_selector_window_unproved. Both suite exits 1. No strict
+cell acceptance or wider pipeline claim.
+
+23:17:38 to 23:52:38 CET, 35m00s wall including build and replay waits.
+
 ### GP205 Replay probes inside a live near frame, 1 January 2027
 
 5ecabe799. Evidence .cache/agent-tool-output/cov-1224/gp205/.
