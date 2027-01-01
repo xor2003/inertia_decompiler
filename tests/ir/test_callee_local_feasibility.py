@@ -349,6 +349,7 @@ def test_scoped_callee_bytes_require_exact_selection_and_root(tmp_path: Path, mo
                          state=replace(proof.callee.state, invocation_scope=scope))
         current = replace(ctx, chain=surface, boot=boot, censused_callees=set(), manifest=set(),
                           machine_bytes={}, native_blocks={}, native_block_boundaries={}, census_rows={},
+                          binding_verdicts={}, binding_memo=None,
                           work_units=0, fetched_span_admissions=0)
         assert owner._census_callee_bytes_8616(current, CalleeProof(scoped)) is None
         return current
@@ -357,7 +358,18 @@ def test_scoped_callee_bytes_require_exact_selection_and_root(tmp_path: Path, mo
         first = collect()
         other = collect(boot=replace(ctx.boot))
         second = collect()
+        block = next(b for b in artifact.blocks if b.addr == head)
+        native_head = second.native_blocks[head][head]
+        assert owner._ctx_bound_native_block_8616(second, native_head, block, head)
+        assert not collect().binding_verdicts
+        assert owner._ctx_bound_native_block_8616(second, native_head, block, None)
         third = collect()
+        key = (id(native_head), id(block), None)
+        assert key in third.binding_verdicts
+        with monkeypatch.context() as guard:
+            guard.setattr(owner, "_STABLE_BINDING_ATOMS_8616", ())
+            assert not collect().binding_verdicts
+        assert all(k[2] is None for k in third.binding_verdicts)
         assert first.native_blocks[head][head] is not other.native_blocks[head][head]
         assert second.native_blocks[head] is not third.native_blocks[head]
         assert third.machine_bytes == first.machine_bytes
@@ -376,3 +388,15 @@ def test_scoped_callee_bytes_require_exact_selection_and_root(tmp_path: Path, mo
             cold = collect()
             fresh = collect()
             assert fresh.native_blocks[head][head] is not cold.native_blocks[head][head]
+
+
+def test_scoped_callee_bytes_do_not_export_mutable_term_comparisons(tmp_path: Path) -> None:
+    """An equal list may bind locally but must not survive into another census."""
+    ctx, proof = world(tmp_path, SHARED)
+    coverage = proof.callee.coverage
+    ctx.chain = owner.RawBootEntrySurface8616(coverage.artifact, coverage.boundary)
+    block = coverage.artifact.blocks[0]
+    left = replace(block, successor_addrs=list(block.successor_addrs))
+    right = replace(block, successor_addrs=list(block.successor_addrs))
+    assert owner._ctx_bound_native_block_8616(ctx, left, right, None)
+    assert not ctx.binding_verdicts[id(left), id(right), None].immutable_pair

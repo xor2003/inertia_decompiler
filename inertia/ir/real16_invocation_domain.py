@@ -188,11 +188,13 @@ from . import real16_repeated_store8616 as repeated_store_owner_8616
 from . import real16_wide_multiply8616 as multiply_owner_8616
 from . import scalar_instruction_effects as scalar_owner_8616
 from .core import (
+    AddressStatus,
     IRActiveUnary8616,
     IRAddress,
     IRBinaryValue,
     IRBlock,
     IRCallOutputProvenance8616,
+    IRCallOutputShape8616,
     IRCallStackEffect8616,
     IRCondition,
     IRFunctionArtifact,
@@ -200,6 +202,7 @@ from .core import (
     IRRefusal,
     IRValue,
     MemSpace,
+    SegmentOrigin,
 )
 from .frozen_dispatch import FrozenDispatch, frozen_dispatch_lookup
 from .instruction_origin import IRInstructionOrigin8616
@@ -1552,6 +1555,7 @@ class _NativeBlockVerdict8616:
     native: object
     block: object
     bound: bool
+    immutable_pair: bool = False
 
 
 @cython.dataclasses.dataclass()
@@ -2029,6 +2033,11 @@ _IR_ORIGIN_FIELDS_8616 = frozenset(
 _IR_REFUSAL_FIELDS_8616 = frozenset({"kind", "detail", "block_addr"})
 
 
+_STABLE_BINDING_ATOMS_8616 = (
+    int, str, bool, bytes, type(None), MemSpace, AddressStatus, SegmentOrigin, IRCallOutputShape8616,
+)
+
+
 class _NativeTermMemo8616:
     """Identity memo and schema cache scoped to one binding comparison.
 
@@ -2050,10 +2059,11 @@ class _NativeTermMemo8616:
     and the per-type schema cache cannot outlive the classes it read.
     """
 
-    __slots__ = ("_false_depths", "_pins", "_schemas", "_true_depths")
+    __slots__ = ("_false_depths", "_pins", "_schemas", "_true_depths", "immutable_terms")
 
     def __init__(self) -> None:
         """Create an empty per-comparison memo."""
+        self.immutable_terms: bool = True
         self._true_depths: dict[tuple[cython.longlong, cython.longlong], cython.longlong] = {}
         self._false_depths: dict[tuple[cython.longlong, cython.longlong], cython.longlong] = {}
         self._pins: dict[tuple[cython.longlong, cython.longlong], tuple[object, object]] = {}
@@ -2163,6 +2173,8 @@ def _native_term_equal_8616(
     if depth > _NATIVE_BINDING_DEPTH_LIMIT_8616 or type(left) is not type(right):
         return False
     if isinstance(left, (tuple, list)) and isinstance(right, (tuple, list)):
+        if type(left) is not tuple:
+            memo.immutable_terms = False
         return _native_sequence_equal_8616(left, right, depth, memo)
     comparator = frozen_dispatch_lookup(_NATIVE_COMPARATORS_8616, type(left))
     if comparator is not None:
@@ -2176,6 +2188,13 @@ def _native_term_equal_8616(
     # A typed IR node this comparator does not own cannot be fully
     # compared -> refuse. Plain leaves (ints, strings, enums, None)
     # compare by value under the already-proven common type.
+    # Ordinary binding accepts equality on foreign leaves. Only exact
+    # immutable atoms may contribute to a later census's comparison.
+    for atom in _STABLE_BINDING_ATOMS_8616:
+        if type(left) is atom:
+            break
+    else:
+        memo.immutable_terms = False
     return not is_dataclass(left) and left == right
 
 
@@ -5820,6 +5839,8 @@ def _apply_settled_callee_bytes_8616(
             and native_census_source_current_8616(
                 source, producers=_current_census_producers_8616(), allow_conditional_source=True)):
         _retain_prefix_source_binding_8616(ctx, settled.boundary, source)
+    if settled.selection is not None:
+        _inherit_scoped_bindings_8616(ctx, settled)
     cast(dict, ctx.native_blocks)[callee_addr] = dict(settled.native)
     cast(dict, ctx.native_block_boundaries)[callee_addr] = settled.boundary
     cast(set, ctx.censused_callees).add(callee_addr)
@@ -13925,6 +13946,47 @@ def _try_active_fused_callee_transfer_8616(
     return result
 
 
+def _binding_owners_8616() -> tuple[object, ...]:
+    """Identify the exact comparison, schemas and immutable leaf policy."""
+    return (
+        _native_block_bound_8616, _native_block_equal_8616, _native_term_equal_8616,
+        _native_fields_current_8616, _native_sequence_equal_8616, _NATIVE_COMPARATORS_8616,
+        _NativeTermMemo8616, _NativeTermMemo8616.lookup, _NativeTermMemo8616.store,
+        _NativeTermMemo8616.declared_fields, _STABLE_BINDING_ATOMS_8616, frozen_dispatch_lookup,
+        _IR_BLOCK_FIELDS_8616, _IR_INSTR_FIELDS_8616, _IR_VALUE_FIELDS_8616,
+        _IR_ADDRESS_FIELDS_8616, _IR_CONDITION_FIELDS_8616, _IR_ACTIVE_UNARY_FIELDS_8616,
+        _IR_BINARY_VALUE_FIELDS_8616, _IR_CALL_EFFECT_FIELDS_8616, _IR_CALL_OUTPUT_FIELDS_8616,
+        _IR_ORIGIN_FIELDS_8616, _IR_REFUSAL_FIELDS_8616,
+    )
+
+
+_BINDING_OWNERS_8616 = _binding_owners_8616()
+_BINDING_OWNER_BUILDER_8616 = _binding_owners_8616
+
+
+def _binding_owners_current_8616() -> bool:
+    """Refuse a changed producer before carrying any whole-block comparison."""
+    return _binding_owners_8616 is _BINDING_OWNER_BUILDER_8616 and all(
+        a is b for a, b in zip(_binding_owners_8616(), _BINDING_OWNERS_8616, strict=True)
+    )
+
+
+def _inherit_scoped_bindings_8616(ctx: _PathCensusContext8616, settled: _CensusedCalleeBytes8616) -> None:
+    """After fresh byte authentication, reuse only exact immutable whole pairs."""
+    ctx.work_units += len(_BINDING_OWNERS_8616) + len(settled.artifact.blocks)
+    if not _binding_owners_current_8616():
+        return
+    for block in settled.artifact.blocks:
+        native = settled.native.get(block.addr)
+        if native is None:
+            continue
+        key = (id(native), id(block), None)
+        old = settled.context.binding_verdicts.get(key)
+        if (old is not None and old.immutable_pair and old.bound
+                and old.native is native and old.block is block):
+            ctx.binding_verdicts.setdefault(key, old)
+
+
 @cython.ccall
 def _ctx_bound_native_block_8616(
     ctx: _PathCensusContext8616, native: object, block: object, stop_after: object,
@@ -13946,7 +14008,12 @@ def _ctx_bound_native_block_8616(
     if ctx.binding_memo is None:
         ctx.binding_memo = _NativeTermMemo8616()
     verdict = _native_block_bound_8616(native, block, stop_after=stop_after, memo=ctx.binding_memo)
-    ctx.binding_verdicts[key] = _NativeBlockVerdict8616(native, block, verdict)
+    immutable = (
+        verdict and stop_after is None and type(ctx.chain) is RawBootEntrySurface8616
+        and type(ctx.binding_memo) is _NativeTermMemo8616 and ctx.binding_memo.immutable_terms
+        and _binding_owners_current_8616()
+    )
+    ctx.binding_verdicts[key] = _NativeBlockVerdict8616(native, block, verdict, immutable)
     return verdict
 
 
