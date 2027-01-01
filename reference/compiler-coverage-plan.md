@@ -89,6 +89,29 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP205 Replay probes inside a live near frame, 1 January 2027
+
+5ecabe799. Evidence .cache/agent-tool-output/cov-1224/gp205/.
+Only verified probe edges of the current body may cross a nested CALL.
+Rebind each saved IP, execute the helper and check the outer SP and word
+before transport. The valid probe failed first. Ten cases then passed,
+including adjusted SP, wrong target, missing stack restoration and
+withdrawal after helper byte changes. Architecture passed. Eight files
+passed 377 tests with source (206.15s) and Cython (170.23s), one warning
+each. lint-iteration and ty still exit 1 on real16_invocation_domain.py.
+Compared to 7aebc0c95 both diagnostic lists match after stripping line
+and column numbers (g3lint.diff, g3.ty.diff). No full gate claim.
+
+GP141f DENSW 37.69s remains coverage_unbound at 0x11c8 with
+523/523/523/522/1 and no deadline. .cache/gp205-dos conditional
+full_program 255/255 (123.20s), dispatch 16/16 matched. Both generated
+bodies byte-identical to GP204 with three scalar calls. RET, STORE
+and BRANCH controls all detected (254, 2, 1). .cache/gp205f-dos
+strict failed (67.84s) on call_preservation_unproved and
+terminal_jump_selector_window_unproved. Both suite exits 1.
+
+23:06:57 to 23:21:31 CET, 14m34s wall including build and replay waits.
+
 ### GP204 Bind relative jumps on live leaf paths, 1 January 2027
 
 52beb1d55. Evidence .cache/agent-tool-output/cov-1224/gp204/.

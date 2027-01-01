@@ -13458,3 +13458,10 @@ The isolated DENSW test locates the same helper at 0x146e as the
 earlier probe. Recheck SS:SP and the new saved IP at 0x1116 and
 prove memory reaching the switch guard. Neither the candidate
 table nor the earlier call's successful return proves this visit.
+
+### GP205 Live probe validation
+
+A closed body can now execute its verified nested probe. DENSW
+still requires authenticated switch coverage before entering the
+body. GP205 test_switch.py isolates the two-arm dispatch and
+the table mutation. The GP205 installed ledger remains unchanged.

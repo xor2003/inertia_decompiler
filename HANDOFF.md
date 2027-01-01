@@ -8,6 +8,12 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP205 (5ecabe799). _cross_live_boot_body_8616 now allows verified
+probe calls within the live near frame. The conditional dispatch is
+still a separate obligation. See gp205/test_switch.py for a small
+two-arm probe with a control that writes to the table before dispatch.
+The valid case still fails. Keep the changed-table case refused.
+
 GP204. Live CS now binds backward relative jumps in closed leaves.
 DENSW still requires the guarded switch and nested probe. The isolated
 GP141f experiment .cache/agent-tool-output/cov-1224/gp204/fast.py
