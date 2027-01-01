@@ -8,6 +8,16 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP171 (c2093ce90) binds the 86-block 0x14a6 callee and reaches
+the 0x1630 terminal census. The raw JMP stays pending. A scoped
+MZ test proves the projected return and rejects mutated bytes.
+Use the GP141f image and launch receipt with GP148 arguments
+0x14a6 --boot-call 0x12a2 --boot-return --boot-with-prefix.
+Run alone. See .cache/agent-tool-output/cov-1224/gp171/isolated.json
+(41.41 s). Next trace the first pre-classification work exhaustion
+at census 12, 20120/20000 local and 115748/128000 shared. Do not
+raise budgets. GP149 remains separate. No strict promotion.
+
 GP170 (9a94b09ab) reaches the real 0x1630 JMP and discovers 0x12a5
 from the invocation at 0x12a2. See gp170/direct.log and the plan.
 GP163 still reports parent_unbound. Next distinguish this return

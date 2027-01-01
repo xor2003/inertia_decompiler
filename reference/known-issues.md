@@ -13159,3 +13159,14 @@ The conditional DOS rebuild matched but strict GP170f failed
 selector and call preservation checks. The helper condition
 rendered as a negated comparison instead of the GP169 spelling.
 Check stability with the same revision and inputs on a quiet host.
+
+### GP171 DENSW exit census
+
+The scope-bound spill now permits decoding through 0x1630 without
+including the caller. GP163 isolated.json reaches that terminal
+in 41.41 s and reports census_work_exceeded at 20120/20000 local,
+115748/128000 shared before row classification. Trace the early
+census charges in real16_invocation_domain. Require the independently
+revalidated projected return and strict DOS comparison to close.
+GP149 still stops first at 0x12b3. GP171 conditional DOS matched,
+strict GP171f still fails selector and call preservation checks.

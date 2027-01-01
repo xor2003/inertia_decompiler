@@ -89,6 +89,73 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP171 Separate saved near returns from internal dispatch, 1 January 2027
+
+Use GP163 with the GP141f DENSW image and launch receipt. GP170
+identified the successor of the CALL. Recheck the transported IP
+at SS:SP, the first direct POP, both store lanes in the census
+write ledger, subsequent aliases and the final direct JMP after DS
+restoration. Preserve exit SP. Same-value writes invalidate word
+provenance even if discovery still recovers the same destination.
+
+The frontend now retains a conditional exit assumption. It needs
+the matching frame, direct word operand and terminal coordinates.
+A raw block at 0x1627 also reaches the 0x1630 JMP. Follow only
+proven partition suffixes to the canonical 0x162a block, then
+recheck the tight inventory. The conditional edge supplies no
+callee successor into the caller. The binary-only probe without
+the invocation must continue to refuse.
+
+The raw IR keeps the JMP and the pending marker. Only the existing
+scoped indirect view after fresh discovery can consume a control-only
+RET. The nested boot route requests its terminal census and requires
+that projection before accepting it. All prior rows, including any
+stack adjustment, remain intact. No insertions of SP arithmetic.
+
+Fast checks in tests/ir/test_invocation_indirect_target.py and
+tests/ir/test_scoped_indirect_target_view.py use -k
+'spill_exit or image_spill or return_word or native_table_singleton'.
+The initial tests failed independently on missing word provenance,
+missing exit classification, a shared tail, scoped projection and
+nested return selection. Negative cases include byte aliases via ES,
+identical-value overwrites, missing frames, tampered targets,
+different exit SP, raw operands and extra refusals.
+
+c2093ce90. Source and installed focused runs passed 30 each in
+27.77 and 24.14 s. Compiled regression coverage passed 444 in
+220.64 s. Scoped lint passed. The explicit ty check covered the
+boundary, discovery, scoped view and boot-return modules. Full
+project gates were not run.
+
+In .cache/agent-tool-output/cov-1224/gp171, suffix.log shows the
+source observer reaching a bound caller, 86 callee blocks, DS
+0x174 offset 0x106, exit SP 0x9dc and the 0x1630 -> 0x12a5 exit.
+The installed GP167 frontend-only run still refuses in 3.27 s.
+GP163 (proof.json) now reaches refused after binding the parent.
+The 0x12a2 census closed at 19990 local, 87968 shared and
+3482/3482/3482/3482/0. This run hit its deadline at 51.15 s.
+GP149 (edge.json) took 50.13 s without a deadline and still hit
+20154/20000 local at 0x12b3 and 128003/128000 shared at 0x12b7.
+
+The concurrent retry (proof2.json) hit its deadline earlier at
+0x12a2 after 14562 local units. The conditional DOS rebuild in
+.cache/gp171-dos returned 255/255. The caller and dispatch helper
+were byte-identical to GP169, including three scalar calls. All
+16 helper inputs matched. RET, STORE and BRANCH controls produced
+behavior_failed at 254, 2 and 1. Both suite commands exited 1.
+Strict .cache/gp171f-dos still reported decompile_failed with
+terminal_jump_selector_window_unproved and call_preservation_unproved.
+No strict acceptance gain.
+
+Use isolated.json as the current GP163 reproducer. After the suites
+finished, the same installed command reached census index 12 in
+41.41 s without a deadline. Function 0x14a6 at terminal 0x1630
+reports census_work_exceeded at 20120/20000 local and 115748/128000
+shared, with 0/0/0/0/0. This is the first refusal, not an estimate
+of all remaining work. Trace charges before row classification,
+starting with native selection and edge feasibility. Preserve both
+limits and require fresh exit projection before acceptance.
+
 ### GP170 Discover the scoped DENSW return destination, 1 January 2027
 
 The GP163 invocation at 0x12a2 now discovers the jump from block
