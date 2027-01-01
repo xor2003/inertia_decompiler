@@ -89,6 +89,42 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP165 Use scalar guard evidence in counted copying loops, 1 January 2027
+
+a7b54b85b. Repeat GP163 with the same GP141f input. In the ordinary
+preflight, the copying block at 0x1690 evaluates 94 rows per visit
+and the exact walk then evaluates them again. A counted component
+with a copying self-edge now stages ordinary bound scalar transfers
+and evaluates terminal guards from their own known bits. Publish
+only after visiting all members and proving the admitted outgoing
+edge. Keep branch exclusions, the store and code guards, native
+binding, ledger publication work and the original limits. Discard
+incomplete evidence, retain work charges and preserve the ordinary
+two-pass path when a scalar itinerary cannot be established.
+
+The small copy fixture previously evaluated six extra transfers.
+Tests cover an abandoned itinerary, unchanged parent ledger, equivalent
+fallback registers and memory, divergent reads, unknown bypass,
+code writes and visit limits. Scoped lint and ty passed. 15 focused
+tests passed in source and installed modes, 238 native tests passed.
+
+Installed gp165/proof.json (19.08 s) and edge.json (36.69 s) both
+reduce successful 0x16a1 work from 9319 to 8532, shared 69534 to
+68747 with 1520/1520/1520/1520/0 unchanged. No wall-time claim.
+The 0x12a2 parent still exceeds local work at 20030, shared 88777,
+3314/3314/3314/3313/1. GP149 at 0x12b3 stops during the staged
+walk at 0x1692 row 47, local 20001, shared 88748 and counts
+3049/3049/3049/3048/1. Both exit 1, no deadline. Keep the two
+failures distinct. Do not treat an overrun as the remaining cost.
+
+Fresh gp165-dos full program conditional, suite exit 1. The emitted
+1f60 and 1ff0 bodies are byte-identical to GP163 and retain all
+three word dispatch calls. DOS matched 255/255 and 16/16 inputs.
+RET, STORE and BRANCH mutations failed at 254, 2 and 1 as required.
+Strict gp165f-dos matched the GP141f executable and still exited 1
+with terminal_jump_selector_window_unproved and call_preservation_unproved.
+No new strict cell or full gates.
+
 ### GP164 Locate work exhaustion inside nested scalar replay, 1 January 2027
 
 Repeat GP163. Read `boot_call.return.census_summary.first_exhaustion`.

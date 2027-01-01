@@ -13103,3 +13103,13 @@ The 0x12a2 parent census exhausts work at 0x1692 row 82 in the
 work without a scalar location. Keep these probes separate and
 preserve the GP163 strict acceptance requirements. See the GP164
 plan entry for commands, unchanged limits and evidence.
+
+### GP165 Counted copy savings and remaining parent replay, 1 January 2027
+
+The bound transfer now supplies terminal guards on proven copying
+cycles. 0x16a1 still materializes all 1520 facts with 787 fewer
+units. GP149 reaches the inner 0x1692 row 47 before exhaustion.
+The 0x12a2 probe stops outside a scalar charge. See gp165/edge.json
+and proof.json. Isolate costs before 0x1634 without eliding 0x12d8
+service effects. Strict gp165f-dos still requires selector and call
+preservation proofs. Declared comparisons do not close these issues.

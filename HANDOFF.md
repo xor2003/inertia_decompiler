@@ -8,6 +8,13 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP165 (a7b54b85b) stages scalar copy loops. GP163 probes in
+gp165/{proof,edge}.json both save 787 units at 0x16a1, with all
+1520 facts. At 0x12b3 work now stops at 0x1692 row 47 in private
+replay. The 0x12a2 parent exceeds work outside a scalar row.
+Next isolate costly native selection or replay before 0x1634.
+Retain every service receipt from 0x12d8 and both work caps.
+
 GP164 (6dadc4e34) adds first_exhaustion.budget_site to the census
 summary when scalar work exceeds budget. Repeat GP163. See
 gp164/proof.json for 0x1692, IR row 82, inside 0x1634. Counted
