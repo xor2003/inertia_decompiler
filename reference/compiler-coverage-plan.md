@@ -89,6 +89,32 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP197 Distinguish incoming calls from shared return coordinates, 1 January 2027
+
+41ee22b54. Evidence .cache/agent-tool-output/cov-1224/gp197/. Repeat
+GP196 with --boot-return --boot-with-prefix. The two 0x139b targets
+belong to different entries. sizes.log records _child_return_sites
+selecting the sole reachable RET for 0x146e. The new caller_edge from
+the seeded chain is (0x11a0, 0x11a6) at index 15, while index 5 has
+(0x1226, 0x129a) for 0x12d8. Do not reuse a proof by return address.
+Installed with-prefix.json exit 1 in 35.89s. All 16 rows match GP196
+after removing elapsed time and the added coordinates. No deadline
+expiry. First exhaustion still feasibility_accounting at 129011/128000.
+
+Two nested cases red before the change. 189 passed on source in 36.57s
+and 189 on Cython in 27.99s, including deadline and work diagnostics.
+Scoped lint-iteration exit 2 on existing issues. ty exit 1 with 475
+diagnostics identical after normalizing locations. No new DOS round
+trip or acceptance claim for this diagnostic change. GP196 gates stand.
+
+Diagnostic-only source counter cost.log attributes 25912 units to
+native block selection and 24121 to path feasibility. Next measure
+per-request selection, retention and consumer copies for sibling
+prefixes before choosing an optimization. Preserve independent native
+binding and all work limits.
+
+ to 21:38:26 CET, 11m06s wall including build and replay waits.
+
 ### GP196 Prove GP149 managed intake at 0x12b3, 1 January 2027
 
 439371927. Evidence .cache/agent-tool-output/cov-1224/gp196/. Baseline

@@ -8,6 +8,15 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP197 (41ee22b54). The GP196 question is resolved. Index 15 is
+0x11a0 CALL 0x11a6 into 0x146e targeting its sole reachable RET
+0x139b. Index 5 reaches the same RET from a different entry.
+Inspect caller_edge and first_exhaustion in gp197/with-prefix.json.
+All 16 census rows preserve the prior ledger. 189 tests passed in
+both modes. The resource stop remains. Measure repeated copies in
+_request_native_census_blocks_8616 for sibling selections using
+the same GP196 prefixed probe. Keep live byte checks and limits.
+
 GP196 (439371927). GP149 managed 0x12b3 PROVED, exit 0 on installed
 master, 5260 facts, 19778 local and 124940 shared. 172 focused and
 341 expanded native tests passed. Conditional DENSW 255/255, dispatch

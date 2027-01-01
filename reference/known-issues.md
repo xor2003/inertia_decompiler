@@ -13387,3 +13387,12 @@ The report names 0x146e and 0x139b. Identify the replay dependency
 before attributing that row to a physical instruction. Keep live
 input revalidation and the original budgets. Strict still reports
 call_preservation_unproved and terminal_jump_selector_window_unproved.
+
+### GP197 Shared RET distinguished, work limit still open
+
+The incoming edges of GP196 rows 5 and 15 differ. Caller coordinates
+now survive work and deadline refusals. The child entered at 0x146e
+from 0x11a6 legitimately reaches 0x139b. Installed replay preserves
+all 16 rows. Investigate repeated native block selection costs in IR.
+Closure requires the prefixed return proof within the original limits
+and separate conditional and strict DOS gates.
