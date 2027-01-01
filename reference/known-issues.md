@@ -13130,3 +13130,12 @@ Run the GP167 command in the plan. The native frame premise supplies
 return address 0x12a5. It does not prove the memory operand at 0x1630
 contains that address. Keep the GP166 strict blockers and require
 negative alias, memory mutation and segment controls for any new proof.
+
+### GP168 DENSW return through DS storage
+
+The x86_16 frontend now proves an intact direct DS spill in the
+scoped MZ test. At 0x1630 the original still refuses the jump
+after DS changes and possible aliases. Reproduce with GP167.
+Closure requires proof that the final read observes the entry
+word on every reachable path, plus GP163 and strict DOS replay.
+The independent GP149 work limit still fails at 0x12b3.

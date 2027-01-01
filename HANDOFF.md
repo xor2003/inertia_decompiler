@@ -8,6 +8,15 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP168 (7f3ede8fc, e0c5a27a3) proves direct DS return spills when
+the word survives every path. Run GP148 with 0x14a6 --boot-call
+0x12a2 --boot-continuation (2.56 s). For DENSW the next step is
+to track DS restoration and bound possible writes through SS:BX,
+ES:DI and DS:BX under this caller. See gp168/writes.log and
+installedquick.json. Keep 0x1630 pending without that evidence.
+GP163 and GP149 remain separate failures. The conditional DOS
+rebuild matched, including 16 helper inputs. No strict promotion.
+
 GP167 adds --boot-continuation. Use GP148 with 0x14a6 --boot-call
 0x12a2 --boot-continuation. The GP141f strict image reports
 near_return_continuation_memory_form_unproved at 0x1630 in 2.45 s

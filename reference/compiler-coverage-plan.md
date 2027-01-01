@@ -89,6 +89,43 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP168 Prove intact near return words in direct DS slots, 1 January 2027
+
+The frontend now tracks a 16-bit POP from the intact entry return
+slot to a fixed non-wrapping DS offset. A scoped indirect JMP through
+the same slot can consume that proof only when all incoming paths
+preserve the same word. A partial overwrite, possible alias, segment
+change or unsupported operation invalidates the proof. The original
+JMP remains visible. The MZ regression checks closure under a bound
+caller and keeps the universal boundary pending.
+
+Six positive cases failed before the repair. The compiled run passed
+219 tests and the installed focused rerun passed 36. The former also
+includes a GP167 baseline test correction. Check selector refusal
+before callee analysis and exercise pending resolution separately
+through the retained edge. No production selector check changed.
+
+On GP141f DENSW the GP167 probe still refuses 0x1630 in 2.56 s.
+The path from 0x14a6 has DS changes and indexed writes. The matching
+offset 0x106 alone cannot establish identity. GP163 still reports
+parent_unbound in 18.63 s with the 0x12a2 census complete at
+19990/20000 local, 87968 shared and 3482/3482/3482/3482/0.
+GP149 still reports census_missing in 32.01 s at 0x12b3 with
+20154/20000 local, 88132 shared and 3049/3049/3049/3048/1.
+Neither hit a deadline. See .cache/agent-tool-output/cov-1224/gp168/
+for installedquick.json, writes.log, proof.json and edge.json.
+
+In .cache/gp168-dos the conditional full-program run matched
+255/255 (suite exit 1). Both generated bodies matched GP166r
+byte for byte, including three scalar dispatch calls. All 16
+helper inputs matched. RET, STORE and BRANCH mutations returned
+254, 2 and 1 and each produced behavior_failed. See controls.log
+and check1/comparison.json under gp168.
+
+The strict .cache/gp168f-dos run exited 1 with decompile_failed,
+terminal_jump_selector_window_unproved and call_preservation_unproved.
+No strict acceptance gain. Full project gates were not run.
+
 ### GP167 Isolate native indirect return candidates, 1 January 2027
 
 Use GP148's authenticated DENSW image and receipt with the remaining
