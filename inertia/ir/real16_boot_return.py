@@ -426,8 +426,13 @@ def prove_nested_boot_return_8616(
         if record is None:
             return None
         records += (record,)
+    # The ordinary census can prove that every branch-local call is
+    # bypassed. Only seek additional evidence if that proof fails.
+    terminal = _derive(project, link, target, records)
+    if terminal is not None or owner.direct_evidence_deadline_expired_8616(project):
+        return terminal
     proofs = _conditional_call_proofs(project, link, resolver, suffix)
-    return _derive(project, link, target, records, proofs)
+    return _derive(project, link, target, records, proofs) if proofs else None
 
 
 def _cyclic_return_callee_8616(

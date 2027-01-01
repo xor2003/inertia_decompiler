@@ -478,3 +478,29 @@ def test_nested_leaf_returns_require_one_live_exit(argument, expected):
             assert isinstance(following.callsite_memory.known, tuple)
             known = dict(following.callsite_memory.known)
             assert known[(ds << 4) + 0x200] == expected
+
+
+@pytest.mark.parametrize(("argument", "leaf", "proved"), [(0, "ebfe", True), (1, "ebfe", False), (1, "c3", True)])
+def test_branch_local_boot_proof_only_when_needed(monkeypatch, argument, leaf, proved):
+    """A skipped call needs no closure. A taken call still needs a returning leaf."""
+    from inertia.ir import real16_boot_return as boots
+
+    project, _, root, boundary, resolver, _ = _forward_world(
+        argument=argument, helper_bytes=bytes.fromhex("85c0 7403 e81900 c3"), leaf_bytes=bytes.fromhex(leaf),
+    )
+    with native_import_request_8616():
+        parent = entry._caller_invocation_premise_8616(project, root, boundary, 0x1043, ())
+        assert parent is not None
+        link = boots._descend(project, parent, root, boundary, resolver)
+        assert link is not None
+        attempts = []
+        original = entry._callee_closure_8616
+
+        def observe(project, address, *args, **kwargs):
+            attempts.append(address)
+            return original(project, address, *args, **kwargs)
+
+        monkeypatch.setattr(entry, "_callee_closure_8616", observe)
+        result = boots.prove_nested_boot_return_8616(project, link, resolver)
+        assert (result is not None) is proved
+        assert (0x1050 in attempts) == bool(argument)
