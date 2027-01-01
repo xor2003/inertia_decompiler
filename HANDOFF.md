@@ -8,6 +8,16 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP208 (be68f3d40). See the first plan entry for --native-entry
+commands on GP207f. 0x11a0 reproduces the exact strict worker
+refusal in 3.59s. For 0x1110 the three near CALLs permit CS
+[0,0x111]. The 12-edge inventory under 0x110 is provisional.
+near_call_entry_context._callee_witness_8616 cannot restore it
+from unconditional block hashes. Next trace how the worker can
+consume GP207's authenticated boot invocation as a scoped input.
+Do not widen the ordinary native near entry to trust a guessed CS
+or silently drop indirect_terminal_pending.
+
 GP207 (e03e93ebf). GP206's enclosing return now passes on installed
 master, exit 0, 35.92s, 1992/1992. See gp207/with-prefix.json and
 managed.json. The GP206 resource issue is historical. Next inspect

@@ -89,6 +89,36 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP208 Reproduce independent entry refusals without worker replay, 2 January 2027
+
+be68f3d40. Evidence .cache/agent-tool-output/cov-1224/gp208/.
+From the repository root use the last strict DOS input and receipt.
+
+```sh
+case_dir=.cache/gp207f-dos/dense_switch-msc51-small/case-000
+for addr in 0x11a0 0x1110
+do
+    PYTHON_JIT=1 nice -n10 .venv/bin/python -m tools.dev.repro_entry_projection \
+        "$case_dir/DENSW.EXE" "$case_dir"/*.kvikdos-launch.json "$addr" --native-entry
+done
+```
+
+Expect exit 1 on both. Installed 3.59s and 2.42s wall. For 0x11a0 the
+preparation dictionary equals the strict worker's failure details.
+For 0x1110 exact lookup returns no boundary. Decoding with the boot
+CS hypothesis 0x110 gives 12 pending edges. Native near entry refuses
+boundary_witness_unavailable. Both preparations have raw/normalized/
+classified/materialized/failed 1/1/1/0/1. Encoded calls 0x11c8, 0x11ee
+and 0x1208 admit selector interval [0,0x111]. A single selector cannot
+justify all those entries. Do not promote provisional edges to exact
+witnesses. Trace the authenticated startup restriction separately.
+
+52 tests passed in 6.66s, one warning. Scoped lint passed. ty still
+fails on tests (69 to 67 diagnostics, no additions). Diagnostic only.
+GP207 DOS artifacts reused. No new acceptance or semantic change.
+
+00:22:23 to 00:30:05 CET, 7m42s wall including build and replay waits.
+
 ### GP207 Reuse guarded return effects across near calls, 2 January 2027
 
 e03e93ebf. Evidence .cache/agent-tool-output/cov-1224/gp207/.

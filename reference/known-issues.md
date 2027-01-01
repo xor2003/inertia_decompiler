@@ -13481,3 +13481,12 @@ GP206's resource failure at 0x1225 is closed for GP141f. The installed
 worker still lacks callee preservation for 0x11c8 and independent
 indirect terminal evidence at 0x117a. See GP207 handoff for both
 structured failures. Require strict generated C and DOS comparison.
+
+### GP208 Independent near entry versus startup-bound switch
+
+The strict worker's 0x11c8 refusal reproduces through --native-entry
+on 0x11a0. An experimental 0x1110 boundary from mapped switch edges
+fails native_near_call_entry_boundary_witness_unavailable. This is
+a separate diagnostic experiment, not a deeper worker result. The
+native entry interval includes selectors other than 0x110. Require
+fresh invocation-specific control evidence before accepting the table.
