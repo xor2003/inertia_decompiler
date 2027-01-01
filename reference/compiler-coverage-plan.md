@@ -89,6 +89,29 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP151 Avoid a second private copy of warm callee blocks, 1 January 2027
+
+599a878e8. Use the existing clone provenance check for nonterminal
+callee selections with a census memo. An authenticated whole clone
+can stay private under the existing source and capacity checks.
+Publish a detached selection. Cold and observable imports still need
+a private copy. The warm first-use regression counted two selected
+copies before and one after. Mutation of the publication did not
+change a later whole selection. Four focused tests passed in source
+and installed modes. Native selection 110 passed. lint-iteration still
+flags the same two generic functions and ty reports 69 diagnostics.
+Both outputs match baseline byte for byte. No full gates.
+
+Repeat GP149. In .cache/agent-tool-output/cov-1224/gp151/edge.json,
+0x1398 and 0x139b each save 96 local units versus GP150. At 0x1354
+shared work is 51002 instead of 51194. Under load around 20 the
+request deadline expired before the next 0x12b3 census. Exit 1,
+census_missing. Recheck GP150 index 13 on a quiet host. No claim
+that local exhaustion is resolved. Retained GP150 declared DOS
+replay matched 255/255 and 16/16 inputs. Return, store and branch
+mutations produced 254, 2 and 1 with behavior_failed. No fresh full
+cell or new acceptance credit.
+
 ### GP150 Defer branch-local call proofs until needed, 1 January 2027
 
 471743a89. After binding mandatory nested returns, try the complete

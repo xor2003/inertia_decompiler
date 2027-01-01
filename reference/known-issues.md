@@ -13012,3 +13012,7 @@ gp150/edge.json is local at 0x12b3, instruction 0x166e, before
 the later shared and deadline failures. Inspect the crossing with
 its two preceding records. Strict gp150f-dos reports missing selector
 evidence at 0x1110 and unproved call preservation at 0x11a0.
+
+GP151 retains GP150 as the deepest managed DENSW trace. At load
+around 20 the GP151 request expired after 0x1354, before the local
+limit could be checked again. Keep the 0x12b3 issue open.

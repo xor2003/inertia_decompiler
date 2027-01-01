@@ -8,6 +8,11 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP151 (599a878e8) removes a private copy for warm callee selections.
+Native 110 passed. Repeat GP149 on a quiet host. In gp151/edge.json
+work through 0x1354 fell by 192, but the deadline expired under load
+before the second 0x12b3 attempt. GP150 remains the deeper baseline.
+
 GP150 (471743a89) defers branch-local closure until a complete return
 proof without it fails. GP148 return work fell to 40697 from 92560.
 GP149 managed intake now passes 0x129f. Inspect gp150/edge.json row
