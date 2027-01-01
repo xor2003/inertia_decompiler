@@ -89,6 +89,44 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP194 Carry immutable whole-block comparisons, 1 January 2027
+
+374734949. The GP193 source run in gp194/dups.log encountered 32
+repeated identity pairs covering 2040 rows at 0x12b3. After GP193
+authenticates a scoped byte selection again, consult the exact native
+and artifact block identities pinned by its context. Carry only owned
+successful whole comparisons over stable terms. Lists, unsupported
+leaves, changed comparison owners, cutoffs and nonmatching pairs
+grant no handoff. Keep path state, every effect and the row census
+local. The ownership and block scan costs are charged.
+
+Evidence .cache/agent-tool-output/cov-1224/gp194/. The test now gives
+each context a private verdict dictionary. It failed on the missing
+whole pair before the repair. Check tests/ir/test_callee_local_feasibility.py
+and test_native_binding_comparison_cost.py for controls. 99 source
+passed in 35.33s, 99 native in 27.57s, 340 adjacent in 103.62s,
+44 installed in 6.45s. lint-iteration and ty still report baseline
+debt, no normalized additions. No broad gates.
+
+Repeat GP192 managed probe. Source trial timed out at 0x12a2. Installed
+edge.json exited 1 in 34.13s without deadline expiry. 0x12a2 census
+now needs 15449 local and 79344 shared with all 3482 facts closed.
+At 0x12b3 the first excess is local 20001, shared 126362, inside
+0x14a6 block 0x14b3 instruction 0x14c6 row 71. Raw 3665, normalized
+3664, classified 3664, materialized 3663, failures 1. Then 0x1254
+callsite_unreachable and 0x12cd shared exhaustion in native_import.
+Final shared 130057. Separate source diagnostic live.log found all
+86 blocks live under the scoped indirect CFG projection. Its extra
+projection check is diagnostic only and that run timed out.
+
+Repeat GP191 DOS commands with gp194-dos and gp194f-dos. Conditional
+full_program 255/255 in 111.16s. Both bodies identical to GP193,
+all three scalar dispatch calls present. Dispatch 16/16 in 5.22s,
+return 254, store 2 and branch 1 each behavior_failed. Strict
+decompile_failed in 56.38s. Both exits 1. No new accepted cell.
+
+20:19:43 to 20:36:54 CET, 17m11s wall including build and replay waits.
+
 ### GP193 Recheck exact scoped callee byte selections, 1 January 2027
 
 83937a707. GP192 reached 0x166e. In GP193 auth.log, the 0x129f and

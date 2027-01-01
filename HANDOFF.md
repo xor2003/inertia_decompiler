@@ -8,6 +8,16 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP194 (374734949). 99 focused and 340 adjacent native tests passed.
+Conditional DENSW 255/255, dispatch 16/16, three mutations detected.
+Strict remains open. Use .cache/agent-tool-output/cov-1224/gp194/
+edge.json for the installed GP149 local stop in 0x14a6 at 0x14c6
+row 71. live.log shows all 86 blocks in the indirect CFG projection.
+Measure actual simulated scope and native copy work separately.
+Compare the earlier 0x1630 proof. No skipping fetched byte protection,
+no suffix authority from a prefix, no budget changes. Later 0x1254
+unreachable and 0x12cd shared work stop remain separate.
+
 GP193 (83937a707). 75 focused and 340 adjacent native tests passed.
 DENSW conditional 255/255, dispatch 16/16, three mutations detected.
 Strict remains open. GP149 managed 0x12b3 now hits LOCAL work first

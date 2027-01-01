@@ -13360,3 +13360,12 @@ separate shared refusal. Installed run also crossed its deadline.
 Strict still records call_preservation_unproved and
 terminal_jump_selector_window_unproved. Require the complete
 managed projection and unconditional DOS replay for closure.
+
+### GP194 DENSW reaches the next callee at 0x12a2
+
+The first installed GP149 local stop now occurs in 0x14a6 at
+0x14c6 row 71. Its indirect CFG projection alone excludes zero
+blocks. Measure which blocks actually need detached IR while
+protecting every fetched byte. Shared exhaustion later occurs at
+0x12cd. Strict GP194f still reports call_preservation_unproved
+and terminal_jump_selector_window_unproved.
