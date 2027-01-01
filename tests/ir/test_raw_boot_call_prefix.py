@@ -600,8 +600,10 @@ def test_temporary_domain_does_not_escape_into_boot_return() -> None:
     with pytest.MonkeyPatch.context() as patch:
         temporary = install_source_module(patch, domain.__name__)
         from inertia.ir import real16_boot_return as boot
+        from inertia.ir import scoped_function_ir_view as scoped_view
 
         assert temporary is not domain
+    assert scoped_view.Real16InvocationDomain8616 is domain.Real16InvocationDomain8616
     assert boot.Real16CallInvocation8616 is domain.Real16CallInvocation8616
     assert boot.Real16CallChainLink8616 is domain.Real16CallChainLink8616
     assert boot._derive_invocation_domain_8616 is domain._derive_invocation_domain_8616
@@ -1200,3 +1202,35 @@ def test_nested_boot_guarded_register_return(monkeypatch, amount, limit, jump, p
     if proved:
         project.loader.memory.store(0x1090, b"\xe2")
         assert not terminal.complete
+
+
+@pytest.mark.parametrize("supply_return", [False, True])
+def test_queried_loop_call_requires_a_return_on_the_backedge(monkeypatch, supply_return):
+    """Reaching the first CALL does not authorize an invented state at the next iteration."""
+    from inertia.ir import real16_boot_return as returns
+    from inertia.ir.real16_invocation_domain import Real16InvocationFailure8616, observe_invocation_censuses_8616
+
+    # BP-framed counter, increment at 104d, conditional CALL at 1056, backedge to the increment.
+    caller = bytes.fromhex("55 8bec 83ec04 c746fc0000 eb03 ff46fc 837efc0c 7d05 e82700 ebf2 8be5 5d c3")
+    project, boundary, raw, boot = _prefix_world(callee_code=caller, authenticated_memory=True)
+    source = _install(monkeypatch, project, boundary, boot, nested_end=0x1040 + len(caller))
+    resolver = _resolver(project)
+    link = returns._descend(
+        project, returns.RawBootCallRequest8616(source, PREFIX_CALL, ()), raw, boundary, resolver,
+    )
+    assert link is not None
+    records = ()
+    if supply_return:
+        records = owner.collect_entry_domain_call_preservations_8616(
+            project, link.callee_artifact, link.callee_boundary, direct_target_resolver=resolver, universal_only=True,
+        )
+        assert len(records) == 1 and records[0].failure is None
+    with observe_invocation_censuses_8616() as rows:
+        prefix = returns._derive(project, link, 0x1056, records)
+    if supply_return:
+        assert prefix is not None and prefix.complete
+        assert dict(prefix.callsite_call_state)["bp"] == 252
+    else:
+        assert prefix is None
+        assert rows[-1].failure is Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+        assert rows[-1].refusal_site.instruction_addr == 0x1056

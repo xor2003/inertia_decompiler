@@ -3584,7 +3584,7 @@ def _simulate_instruction_8616(
             Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
             if instruction.dst is not None
             else _cross_call_8616(
-                ctx, artifact, block, instruction, registers, memory, call_direction, returned_state
+                ctx, artifact, block, instruction, cast(dict[str, int], registers), memory, call_direction, returned_state
             )
         )
     elif op in ("CJMP", "JMP", "RET"):
@@ -5328,34 +5328,14 @@ def _retain_query_visit_8616(
     return None
 
 
-def _finish_queried_call_8616(
-    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
-    instruction: IRInstr, registers: dict[str, int], memory: PathMemory8616,
-) -> Real16InvocationFailure8616 | None:
-    """Retain the pre-call premise and authenticate INT returns used by a live loop."""
-    failure = _retain_query_visit_8616(ctx, registers, memory)
-    if failure is not None:
-        return failure
+def _queried_call_revisited_8616(ctx: _PathCensusContext8616, block: IRBlock) -> bool:
+    """A live outgoing edge in the target predecessor cone can feed another visit."""
     feasible = ctx.edge_feasibility
-    if interrupt_call_vector_8616(instruction) is not None and feasible is not None:
-        # Live blocks here belong to the predecessors of this queried site.
-        # A surviving outgoing edge therefore propagates the return into a
-        # subsequent visit; the pre-call snapshot cannot model that return.
-        ctx.work_units += len(block.successor_addrs)
-        if any(succ in feasible.live_blocks and (block.addr, succ) not in feasible.infeasible_edges
-               for succ in block.successor_addrs):
-            if block.instrs[-1] is not instruction:
-                return Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
-            failure = _bind_path_block_before_transfer_8616(ctx, artifact, block, None)
-            if failure is not None:
-                return failure
-            failure = _unbound_call_failure_8616(ctx, artifact, instruction, registers, memory)
-            if failure is Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN:
-                return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
-            return failure
-    memory.initial_device_environment_sha256 = None
-    registers.clear()
-    return None
+    if feasible is None:
+        return False
+    ctx.work_units += len(block.successor_addrs)
+    return any(succ in feasible.live_blocks and (block.addr, succ) not in feasible.infeasible_edges
+               for succ in block.successor_addrs)
 
 
 @cython.ccall
@@ -5364,18 +5344,51 @@ def _cross_call_8616(
     artifact: IRFunctionArtifact,
     block: IRBlock,
     instruction: IRInstr,
-    registers: object,
+    registers: dict[str, int],
     memory: PathMemory8616,
     direction: bool | None = None,
     returned_state: _PathState8616 | None = None,
 ) -> Real16InvocationFailure8616 | None:
-    """Close one interior CALL boundary or the proved callsite itself."""
-    consumed: object
-    failure: object
+    """Snapshot each query visit and cross the call only on a live continuation."""
     if ctx.callsite_addr is None:
         return _callee_scope_crossing_8616(ctx, artifact, block, instruction, registers, memory, direction, returned_state)
     if operator.eq(instruction.addr, ctx.callsite_addr):
-        return _finish_queried_call_8616(ctx, artifact, block, instruction, registers, memory)
+        failure = _retain_query_visit_8616(ctx, registers, memory)
+        if failure is not None:
+            return failure
+        if not _queried_call_revisited_8616(ctx, block):
+            memory.initial_device_environment_sha256 = None
+            registers.clear()
+            return None
+        if block.instrs[-1] is not instruction:
+            return Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+        failure = _bind_path_block_before_transfer_8616(ctx, artifact, block, None)
+        if failure is not None:
+            return failure
+        if interrupt_call_vector_8616(instruction) is not None:
+            failure = _unbound_call_failure_8616(ctx, artifact, instruction, registers, memory)
+            if failure is Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN:
+                return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
+            return failure
+        # The prefix snapshot describes entry only. A later iteration
+        # consumes the same authenticated effects as an interior CALL.
+    return _cross_returning_call_8616(ctx, artifact, block, instruction, registers, memory, direction, returned_state)
+
+
+@cython.ccall
+def _cross_returning_call_8616(
+    ctx: _PathCensusContext8616,
+    artifact: IRFunctionArtifact,
+    block: IRBlock,
+    instruction: IRInstr,
+    registers: dict[str, int],
+    memory: PathMemory8616,
+    direction: bool | None = None,
+    returned_state: _PathState8616 | None = None,
+) -> Real16InvocationFailure8616 | None:
+    """Apply one authenticated return to an interior or loop-carried call."""
+    consumed: object
+    failure: object
     consumed = _consume_cross_call_boundary_8616(ctx, artifact, block, instruction)
     if consumed is None:
         if (type(ctx.chain) is Real16CallChainLink8616 and ctx.chain.callee_artifact is artifact
@@ -9347,7 +9360,7 @@ def _finish_invocation_scope_8616(
 def _census_feasible_path_callees_8616(
     ctx: _PathCensusContext8616,
     artifact: IRFunctionArtifact,
-    blocks_by_addr: object,
+    blocks_by_addr: Mapping[int, IRBlock],
     feasibility: Real16EdgeFeasibility8616,
     callsite_addr: cython.longlong,
 ) -> Real16InvocationFailure8616 | None:
@@ -9374,7 +9387,7 @@ def _census_feasible_path_callees_8616(
 def _census_path_callees_8616(
     ctx: _PathCensusContext8616,
     artifact: IRFunctionArtifact,
-    blocks_by_addr: object,
+    blocks_by_addr: Mapping[int, IRBlock],
     dangerous: object,
     callsite_addr: cython.longlong,
 ) -> Real16InvocationFailure8616 | None:
@@ -9390,7 +9403,12 @@ def _census_path_callees_8616(
     instruction: object
     for addr in sorted(dangerous):
         for instruction in blocks_by_addr[addr].instrs:
-            if instruction.op != "CALL" or operator.eq(instruction.addr, callsite_addr):
+            if instruction.op != "CALL":
+                continue
+            if operator.eq(instruction.addr, callsite_addr) and (
+                interrupt_call_vector_8616(instruction) is not None
+                or not _queried_call_revisited_8616(ctx, blocks_by_addr[addr])
+            ):
                 continue
             if (operator.eq(addr, ctx.stop_block_addr) and type(instruction.addr) is int
                     and instruction.addr > callsite_addr):

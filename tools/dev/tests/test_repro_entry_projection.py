@@ -571,3 +571,18 @@ def test_child_prefix_cannot_stand_in_for_a_return():
     """A prefix needs a CALL coordinate even if an enclosing return was requested."""
     with pytest.raises(ValueError, match="prefix"):
         probe.boot_call(None, 1, 2, 3, prove_return=True, child_prefix=True)
+
+
+def test_nested_prefix_consumes_independent_loop_return(monkeypatch):
+    """A native RET can justify crossing the queried CALL on its own backedge."""
+    from tests.ir.test_raw_boot_call_prefix import HEAD, PREFIX_CALL, _install, _prefix_world
+
+    caller = bytes.fromhex("55 8bec 83ec04 c746fc0000 eb03 ff46fc 837efc0c 7d05 e82700 ebf2 8be5 5d c3")
+    project, boundary, _, boot = _prefix_world(callee_code=caller, authenticated_memory=True)
+    _install(monkeypatch, project, boundary, boot, nested_end=0x1040 + len(caller))
+    status, evidence = probe.boot_call(project, HEAD, PREFIX_CALL, 0x1040, child_site=0x1056, child_prefix=True)
+    assert status is probe.BootCallStatus.CHILD_PREFIX_PROVED
+    row = evidence["censuses"][-1]
+    assert row["callsite_addr"] == 0x1056
+    assert row["raw_fact_count"] == row["materialized_count"] > 0
+    assert row["failure_count"] == 0

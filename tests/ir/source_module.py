@@ -45,6 +45,7 @@ def install_source_module(patch: pytest.MonkeyPatch, name: str) -> ModuleType:
         # The boot consumer imports classes and factories by value. Load it
         # against the canonical domain even for a domain-only spy fixture.
         importlib.import_module("inertia.ir.real16_boot_return")
+        importlib.import_module("inertia.ir.scoped_function_ir_view")
 
         for consumer in (real16_comparison_loop8616, real16_nested_return, real16_service_loop8616):
             patch.setattr(consumer, "domain", module)

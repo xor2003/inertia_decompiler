@@ -305,16 +305,8 @@ def _prove_boot_return_status(
         domain = returns.prove_nested_boot_return_8616(project, link, resolver)
         return (BootCallStatus.RETURN_PROVED if domain is not None else BootCallStatus.REFUSED), sites
     if child_prefix:
-        records = ()
-        for prior_site in returns._return_suffix(link.callee_artifact, child_site):
-            if prior_site == child_site:
-                prefix = returns._derive(project, link, child_site, records)
-                return (BootCallStatus.CHILD_PREFIX_PROVED if prefix is not None else BootCallStatus.REFUSED), sites
-            prior_record = returns._child_record(project, link, prior_site, resolver, records)
-            if prior_record is None:
-                break
-            records += (prior_record,)
-        return BootCallStatus.REFUSED, sites
+        prefix = returns.prove_nested_boot_prefix_8616(project, link, child_site, resolver)
+        return (BootCallStatus.CHILD_PREFIX_PROVED if prefix is not None else BootCallStatus.REFUSED), sites
     record = returns._child_record(project, link, child_site, resolver, ())
     return (BootCallStatus.CHILD_BOUND if record is not None else BootCallStatus.REFUSED), sites
 

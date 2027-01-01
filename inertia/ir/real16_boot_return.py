@@ -416,6 +416,40 @@ def _return_suffix(
     return ()
 
 
+def prove_nested_boot_prefix_8616(
+    project: object, link: Real16CallChainLink8616, site: int, resolver: DirectCallTargetResolver8616,
+) -> Real16InvocationDomain8616 | None:
+    """Prove the input shared by all visits, including a loop's independently justified returns."""
+    from .real16_invocation_domain import _callsite_block_8616, _dangerous_block_addrs_8616
+
+    body = link.callee_artifact
+    records: tuple[EntryDomainCallPreservation8616, ...] = ()
+    for prior in _return_suffix(body, site):
+        if prior == site:
+            break
+        record = _child_record(project, link, prior, resolver, records)
+        if record is None:
+            return None
+        records += (record,)
+    else:
+        return None
+    block = _callsite_block_8616(body, site)
+    if isinstance(block, Real16InvocationFailure8616):
+        return None
+    ancestors = _dangerous_block_addrs_8616(body, block)
+    if any(target in ancestors for target in block.successor_addrs):
+        # Never use the pending prefix as its own premise. A syntactic cycle
+        # requests evidence only. The census decides whether the edge is live.
+        collected = owner.collect_entry_domain_call_preservations_8616(
+            project, body, link.callee_boundary, direct_target_resolver=resolver,
+            selected_callsites=frozenset((site,)), universal_only=True,
+        )
+        offered = cast("tuple[EntryDomainCallPreservation8616, ...]", collected)
+        if len(offered) == 1 and offered[0].failure is None:
+            records += offered
+    return _derive(project, link, site, records)
+
+
 def _conditional_call_proofs(
     project: object, link: Real16CallChainLink8616, resolver: DirectCallTargetResolver8616,
     suffix: tuple[int, ...],
