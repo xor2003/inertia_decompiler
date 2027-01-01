@@ -13033,3 +13033,11 @@ reports store_address_unproven on 46153ed2c and 9806309fe. Compare the
 single iteration with counts zero and two in the IR comparison and
 counted loop transfer. Require exact BP, DI, CX and memory as asserted
 plus the existing rejection of writes into fetched code.
+
+### GP154 Count-one copy closed
+
+The reduced CFG retains a writable self-edge even when its enclosing
+LOOP cannot repeat. Complete bounded visit preflight now handles that
+component. The GP153 count-one failure and independent DEC/JNZ control
+pass with exact register and memory checks. Negative controls remain
+in test_x86_16_declared_resize_boundary.py. LONGSHFT is still open.

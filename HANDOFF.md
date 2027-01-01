@@ -8,11 +8,16 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP154 (f14ea3ac1) closes the GP153 count-one string copy. All 141
+selected tests passed, plus 11 installed controls. Fresh strict
+BITNBR passed unconditionally in gp154b-dos with three mutations
+detected after a loaded timeout. LONGSHFT and DENSW remain open.
+
 GP153 (9806309fe) skips loop discovery on proved forward scopes.
 GP152 projection now stops inside 0x2395 at 0x2371, 20001 local.
 See gp153/installed.json and the GP153 plan entry. The fresh Borland
 cell still fails validation. 138/139 installed tests passed. The
-count-one string copy fails on baseline too. Keep that control open.
+count-one string copy failed on baseline too. Closed by GP154.
 
 GP152 adds census_summary.first_deadline alongside first_exhaustion.
 LONGSHFT 0x223e now first exceeds local work at 0x2395 in gp152/after.json

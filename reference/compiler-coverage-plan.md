@@ -89,6 +89,32 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP154 Prove single-block store loops after outer-edge pruning, 1 January 2027
+
+f14ea3ac1. When CX is one, feasibility excludes the outer LOOP
+back edge but a copying CJMP still visits its own block repeatedly.
+If the preferred counted loop yields no region, admit an isolated
+writable self-loop only under the existing single-entry, single-exit,
+native binding and complete visit preflight. Unknown exits still
+refuse. Store addresses and code protection remain checked per visit.
+
+The GP153 count-one copy and a separate STOSB/DEC/JNZ case failed
+with store_address_unproven before this change. Both now pass. Counts
+zero, one and two each complete with raw, normalized, classified and
+materialized counts respectively equal to 114, 379 and 379 per case,
+zero failures. Unknown CX, unknown bypass, visit exhaustion and
+writes into fetched code still refuse. Scoped lint and ty passed.
+Native selection 141 passed, including the previously failing control.
+Installed rerun 11 passed. No full gates.
+
+Strict bitfield_neighbors@msc51-small timed out in .cache/gp154-dos
+with four generated functions byte-identical to GP83. Repeat under
+the same limits at initial load 1.89 in .cache/gp154b-dos passed
+full_program unconditional, exit 0. Fresh DOS 255/255. Return,
+store and branch changes yielded 254, 2 and 2, all behavior_failed.
+Evidence under .cache/agent-tool-output/cov-1224/gp154. Existing
+strict control only. No new matrix credit or timing claim.
+
 ### GP153 Skip loop discovery on proved forward scopes, 1 January 2027
 
 9806309fe. Collect non-increasing edges during predecessor construction.
