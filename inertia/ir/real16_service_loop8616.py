@@ -33,6 +33,7 @@ class ServiceLoop8616:
     escaping: domain._PathState8616 | None = None
     entry: domain._PathState8616 | None = None
     visited: set[int] = field(default_factory=set)
+    pure_branches: dict[int, IRBlock] = field(default_factory=dict)
 
     def simulate(
         self, ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact,
@@ -49,6 +50,7 @@ class ServiceLoop8616:
         bits = edge._KbPathState8616(edge._kb_seed_state_8616(exact.registers, exact.direction), exact.memory.copy())
         address = self.header
         states: dict[int, domain._PathState8616] = {}
+        pending: IRBlock | None = None
         while address in self.members:
             ctx.work_units += 1
             failure = domain._census_resource_failure_8616(ctx)
@@ -69,11 +71,10 @@ class ServiceLoop8616:
                 bits = projected
                 successors = block.successor_addrs
             else:
-                successors = self._observed_edge(block, guard, exact, transferred)
-                if successors is None:
-                    bits, successors = _branch_successors(ctx, artifact, block, bits, None)
+                observed = self._observed_edge(block, guard, exact, transferred)
+                bits, successors, pending = self._advance_branch(ctx, artifact, block, bits, observed, pending)
             if len(successors) != 1 or (address, successors[0]) in excluded:
-                return domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+                return domain._census_resource_failure_8616(ctx) or domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
             previous = states.get(address)
             states[address] = transferred if previous is None else domain._meet_path_state_8616((previous, transferred))
             source = address
@@ -98,14 +99,38 @@ class ServiceLoop8616:
         """Require a visit to the interrupt and agreement with the sole in-scope exit."""
         return self.service_block in states and (self.outgoing is None or self.outgoing == (source, target))
 
+    def _advance_branch(
+        self, ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
+        bits: edge._KbPathState8616, observed: tuple[int] | None, pending: IRBlock | None,
+    ) -> tuple[edge._KbPathState8616, Sequence[int], IRBlock | None]:
+        """Defer at most one register-only transfer until another branch needs its bits.
+
+        A proven exit or reset consumes no bit state. Otherwise replay the
+        predecessor before using its state and require the same edge. The
+        scalar walk still checks every row and performs every memory effect.
+        """
+        if observed is not None and (observed[0] == self.service_block or observed[0] not in self.members):
+            return bits, observed, None
+        if pending is not None:
+            bits, prior = _branch_successors(ctx, artifact, pending, bits, None)
+            if prior != [block.addr] or domain._census_resource_failure_8616(ctx) is not None:
+                return bits, (), None
+        if observed is not None and self.pure_branches.get(block.addr) is block:
+            ctx.work_units += 1
+            return bits, observed, block
+        bits, successors = _branch_successors(ctx, artifact, block, bits, None)
+        return bits, successors, None
+
     def _terminal_guard(
         self, block: IRBlock, entry: domain._PathState8616,
     ) -> domain._PreheaderGuard8616 | None:
-        """Use scalar branch evidence only where neither exit needs propagated bits."""
+        """Observe a terminal choice or a branch whose bit transfer can be deferred."""
         if (block.addr == self.service_block or len(block.successor_addrs) != 2
                 or not block.instrs or block.instrs[-1].op != "CJMP"):
             return None
-        if any(addr in self.members and addr != self.service_block for addr in block.successor_addrs):
+        if self.pure_branches.get(block.addr) is not block and any(
+            addr in self.members and addr != self.service_block for addr in block.successor_addrs
+        ):
             return None
         return domain._PreheaderGuard8616(block, entry)
 
@@ -113,11 +138,12 @@ class ServiceLoop8616:
         self, block: IRBlock, guard: domain._PreheaderGuard8616 | None,
         entry: domain._PathState8616, outgoing: domain._PathState8616,
     ) -> tuple[int] | None:
-        """Require this exact transfer and a proven reset or loop exit."""
+        """Require this exact transfer and a proven successor."""
         if guard is None or guard.enters(block, entry, outgoing, self.service_block) is None:
             return None
         target = guard.successor
-        if target is None or (target != self.service_block and target in self.members):
+        if target is None or (target != self.service_block and target in self.members
+                              and self.pure_branches.get(block.addr) is not block):
             return None
         return (target,)
 
@@ -248,25 +274,30 @@ def _candidate_loop(
     members, incoming, outgoing = component
     if head in members or len(incoming) != 1 or len(outgoing) > 1:
         return None
-    if not _has_service_loop_body(ctx, blocks, members, start, site):
+    pure: dict[int, IRBlock] = {}
+    if not _has_service_loop_body(ctx, blocks, members, start, site, pure):
         return None
     predecessor, header = incoming.pop()
-    return ServiceLoop8616(members, header, predecessor, start, site, next(iter(outgoing), None))
+    return ServiceLoop8616(members, header, predecessor, start, site, next(iter(outgoing), None), pure_branches=pure)
 
 
 def _has_service_loop_body(
     ctx: domain._PathCensusContext8616, blocks: Mapping[int, IRBlock],
-    members: Collection[int], start: int, site: int,
+    members: Collection[int], start: int, site: int, pure: dict[int, IRBlock],
 ) -> bool:
     """Require writes and a single terminal call row with no unmodeled interior branches."""
     writes = False
     for a in members:
         block = blocks[a]
         ctx.work_units += len(block.instrs)
+        register_only = True
         for row in block.instrs:
+            register_only &= row.op not in ("LOAD", "STORE", "CALL")
             if row.op == "CALL" and (a != start or row.addr != site or row is not block.instrs[-1]):
                 return False
             if row.op == "RET" or (row.op == "CJMP" and row is not block.instrs[-1]):
                 return False
             writes |= row.op == "STORE"
+        if register_only and block.instrs and block.instrs[-1].op == "CJMP":
+            pure[a] = block
     return writes

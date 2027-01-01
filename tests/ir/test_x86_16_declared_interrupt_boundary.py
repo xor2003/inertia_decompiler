@@ -956,3 +956,30 @@ def test_service_loop_reuses_only_the_observed_transfer_to_a_reset_or_exit() -> 
         assert loop._observed_edge(block, guard, entry, replace(outgoing)) is None
         assert loop._observed_edge(block, guard, replace(entry), outgoing) is None
         assert loop._observed_edge(replace(block), guard, entry, outgoing) is None
+
+
+def test_service_loop_device_flag_controls_indexed_writes() -> None:
+    """Carry comes from the service. TEST DL chooses a store before the JNS reset."""
+    from inertia.frontend.real16_device_info_response8616 import DeviceInfoPolicy, DeviceInformation
+    from tests.ir import test_x86_16_declared_resize_boundary as native
+    from tools.dosunit.runtime.real16_declared_invocation8616 import declared_int21_device_info_service_8616
+
+    code = bytes.fromhex("bb0400 80a7c200bf b80044 cd21 720a f6c280 7405 808fc20040 4b 79e7 e80100 c3")
+    answers = (0x8080, 0x8001, 0x8002, 0x8003, 0x8004)
+    env = replace(native._environment(), device_info_policy=DeviceInfoPolicy(tuple(
+        DeviceInformation(handle, dx) for handle, dx in enumerate(answers)
+    )))
+    boot = native._boot(code, env)
+    project, _, coverage = native._world(boot, len(code))
+    relation = declared_int21_device_info_service_8616(
+        env, caller_addr=native.MODULE_BASE, callsite_addr=native.MODULE_BASE + 11,
+    )
+    with observe_invocation_censuses_8616() as observations:
+        result = native._resize_premise(project, coverage, native.MODULE_BASE + len(code) - 4, boot, (relation,))
+    assert result.complete, result.failure
+    assert [r.answer_dx for r in result.service_consumptions] == list(reversed(answers))
+    assert result.callsite_memory is not None
+    known = dict(result.callsite_memory.known)
+    first = native.PSP_SEGMENT * 16 + 0xC2
+    assert [known[first + i] & 0x40 for i in range(5)] == [0x40, 0, 0, 0, 0]
+    assert observations[-1].local_work_units <= 3000
