@@ -187,11 +187,22 @@ class BootCallStatus(StrEnum):
     CHILD_BOUND = "child_bound"
     RETURN_PROVED = "return_proved"
     PARENT_UNBOUND = "parent_unbound"
+    PREFIX_UNBOUND = "prefix_unbound"
+
+
+@dataclass(frozen=True, slots=True)
+class BootReturnProbe:
+    """A return or child verdict with the worker's prepared sites and deadline state."""
+
+    status: BootCallStatus
+    prefix_sites: tuple[int, ...]
+    census_deadline_expired: bool
 
 
 def _boot_return_status(
     project: Project, root: int, source: Real16InvocationSource8616, site: int, child_site: int | None,
-) -> BootCallStatus:
+    with_prefix: bool,
+) -> BootReturnProbe:
     """Prove the whole return or isolate a single child inside the worker's request ledger.
 
     The declared-entry pipeline proves its call records inside one bounded
@@ -200,16 +211,19 @@ def _boot_return_status(
     opens the production allowance instead of one default ledger per
     top-level derivation, which no worker ever does.
     """
+    from inertia.ir.direct_evidence_deadline import deadline_reached_8616
     from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
 
-    with declared_entry_dependency_traversal_scope_8616():
-        return _prove_boot_return_status(project, root, source, site, child_site)
+    with declared_entry_dependency_traversal_scope_8616() as traversal:
+        status, prior = _prove_boot_return_status(project, root, source, site, child_site, with_prefix)
+        return BootReturnProbe(status, prior, deadline_reached_8616(traversal.effective_census_deadline_8616))
 
 
 def _prove_boot_return_status(
     project: Project, root: int, source: Real16InvocationSource8616, site: int, child_site: int | None,
-) -> BootCallStatus:
-    """Prove the whole return or isolate a single child without prior records."""
+    with_prefix: bool,
+) -> tuple[BootCallStatus, tuple[int, ...]]:
+    """Prove the whole return or isolate a single child with optional authenticated caller records."""
     from inertia.ir import entry_domain_call_preservation as owner
     from inertia.ir import real16_boot_return as returns
     from inertia.ir.real16_invocation_domain import real16_native_census_import_8616
@@ -217,26 +231,30 @@ def _prove_boot_return_status(
 
     boundary = owner._exact_boundary_for_8616(project, root)
     if boundary is None:
-        return BootCallStatus.CENSUS_MISSING
+        return BootCallStatus.CENSUS_MISSING, ()
     body = real16_native_census_import_8616(project, boundary)
     if body is None:
-        return BootCallStatus.CENSUS_MISSING
+        return BootCallStatus.CENSUS_MISSING, ()
     resolver = partial(resolve_direct_call_target_from_instruction_8616, project)
-    request = returns.RawBootCallRequest8616(source, site, ())
+    prior = returns.prepare_boot_prefix_8616(project, source, body, boundary, site) if with_prefix else ()
+    if with_prefix and not prior:
+        return BootCallStatus.PREFIX_UNBOUND, ()
+    sites = tuple(record.callsite_addr for record in prior)
+    request = returns.RawBootCallRequest8616(source, site, prior)
     link = returns._descend(project, request, body, boundary, resolver)
     if link is None:
-        return BootCallStatus.PARENT_UNBOUND
+        return BootCallStatus.PARENT_UNBOUND, sites
     if child_site is None:
         domain = returns.prove_nested_boot_return_8616(project, link, resolver)
-        return BootCallStatus.RETURN_PROVED if domain is not None else BootCallStatus.REFUSED
+        return (BootCallStatus.RETURN_PROVED if domain is not None else BootCallStatus.REFUSED), sites
     record = returns._child_record(project, link, child_site, resolver, ())
-    return BootCallStatus.CHILD_BOUND if record is not None else BootCallStatus.REFUSED
+    return (BootCallStatus.CHILD_BOUND if record is not None else BootCallStatus.REFUSED), sites
 
 
 @native_import_request_8616()
 def boot_call(
     project: Project, root: int, site: int, target: int, *, child_site: int | None = None,
-    prove_return: bool = False, managed: bool = False,
+    prove_return: bool = False, managed: bool = False, with_prefix: bool = False,
 ) -> tuple[BootCallStatus, dict[str, object] | None]:
     """Probe raw startup or run the managed intake with its preceding call records."""
     from inertia.ir.entry_domain_call_preservation import (
@@ -247,6 +265,9 @@ def boot_call(
         _registered_invocation_premise_8616,
     )
 
+    isolated = prove_return or child_site is not None
+    if sum((child_site is not None, prove_return, managed)) > 1 or (with_prefix and not isolated):
+        raise ValueError("Select one boot probe mode and use caller prefixes only for return or child probes")
     source = _invocation_premise_source_8616(project)
     if source is None:
         return BootCallStatus.SOURCE_MISSING, None
@@ -256,8 +277,6 @@ def boot_call(
     ]
     if len(matches) != 1:
         return BootCallStatus.EDGE_MISMATCH, None
-    if sum((child_site is not None, prove_return, managed)) > 1:
-        raise ValueError("Select one boot probe mode")
     if managed:
         from inertia.ir.direct_evidence_deadline import deadline_reached_8616
         from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
@@ -278,11 +297,17 @@ def boot_call(
                 "census_summary": census_summary(rows),
                 "censuses": [asdict(row) for row in rows],
             }
-    if child_site is not None or prove_return:
+    if isolated:
         with observe_invocation_censuses_8616() as rows:
-            status = _boot_return_status(project, root, source, site, child_site)
-        return status, {"child_site": child_site, "census_summary": census_summary(rows),
-                        "censuses": [asdict(row) for row in rows]}
+            result = _boot_return_status(project, root, source, site, child_site, with_prefix)
+        evidence: dict[str, object] = {
+            "child_site": child_site, "census_summary": census_summary(rows),
+            "censuses": [asdict(row) for row in rows],
+        }
+        if with_prefix:
+            evidence["prefix_sites"] = result.prefix_sites
+            evidence["census_deadline_expired"] = result.census_deadline_expired
+        return result.status, evidence
     domain = _raw_boot_invocation_premise_8616(project, root, site, source)
     if domain is None or domain.failure is Real16InvocationFailure8616.COVERAGE_UNBOUND:
         with _collection_premise_resolution_8616(project):
@@ -321,7 +346,11 @@ def _parse_args() -> argparse.Namespace:
                            help="Replay the complete boot callee return with its ordered sibling records.")
     boot_mode.add_argument("--boot-child", type=lambda value: int(value, 0), metavar="SITE",
                            help="Probe a nested near return in the boot callee with no prior sibling records.")
+    parser.add_argument("--boot-with-prefix", action="store_true",
+                        help="Require the worker's preceding caller records in the same return or child proof.")
     args = parser.parse_args()
+    if args.boot_with_prefix and not (args.boot_return or args.boot_child is not None):
+        parser.error("--boot-with-prefix requires --boot-return or --boot-child")
     if (args.boot_child is not None or args.boot_return or args.boot_managed) and args.boot_call is None:
         parser.error("--boot-child, --boot-managed and --boot-return require --boot-call")
     return args
@@ -355,7 +384,7 @@ def main() -> int:
     if args.boot_call is not None:
         status, domain = boot_call(
             project, boot.entry.linear(), args.boot_call, args.address,
-            child_site=args.boot_child, prove_return=args.boot_return, managed=args.boot_managed,
+            child_site=args.boot_child, prove_return=args.boot_return, managed=args.boot_managed, with_prefix=args.boot_with_prefix,
         )
         field = _boot_evidence_field(args)
         result = {"status": status, "site": args.boot_call, "root": boot.entry.linear(), field: domain}

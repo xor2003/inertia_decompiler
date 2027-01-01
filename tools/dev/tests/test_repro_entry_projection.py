@@ -392,3 +392,51 @@ def test_first_census_deadline_survives_later_retries():
     both = probe.census_summary([work, row])
     assert both["first_exhaustion"]["index"] == 0
     assert both["first_deadline"] == report["first_deadline"]
+
+
+@pytest.mark.parametrize("returns", [True, False])
+def test_boot_return_with_prefix_proves_both_callees(monkeypatch, returns):
+    """Bind the earlier native CALL before deriving the queried return."""
+    from tests.ir.test_raw_boot_call_prefix import CALLSITE, HEAD, PREFIX_CALL, _install, _prefix_world
+
+    project, boundary, _, boot = _prefix_world(returns=returns)
+    _install(monkeypatch, project, boundary, boot)
+    from inertia.ir import real16_boot_return as returns_owner
+
+    # The minimal MZ fixture has no kvikdos launch policy. Enable only
+    # scheduling eligibility. Both return proofs still use the real bytes.
+    monkeypatch.setattr(returns_owner, "startup_policy", lambda _environment: object())
+    status, evidence = probe.boot_call(project, HEAD, CALLSITE, 0x1080, prove_return=True, with_prefix=True)
+    if returns:
+        assert status is probe.BootCallStatus.RETURN_PROVED
+        assert evidence["prefix_sites"] == (PREFIX_CALL,)
+        sites = [row["callsite_addr"] for row in evidence["censuses"]]
+        assert sites.index(PREFIX_CALL) < sites.index(CALLSITE)
+    else:
+        assert status is probe.BootCallStatus.PREFIX_UNBOUND
+        assert evidence["prefix_sites"] == ()
+
+
+def test_boot_with_prefix_requires_an_isolated_return_query(monkeypatch):
+    """A prefix cannot silently change managed or raw domain intake."""
+    import sys
+
+    monkeypatch.setattr(sys, "argv", ["probe", "x.exe", "x.json", "1", "--boot-call", "2",
+                                     "--boot-managed", "--boot-with-prefix"])
+    with pytest.raises(SystemExit) as error:
+        probe._parse_args()
+    assert error.value.code == 2
+
+
+def test_boot_with_prefix_reports_inherited_deadline(monkeypatch):
+    """A caller-prefix miss on an expired ledger cannot establish a semantic refusal."""
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+    from tests.ir.test_raw_boot_call_prefix import CALLSITE, HEAD, _install, _prefix_world
+
+    project, boundary, _, boot = _prefix_world()
+    _install(monkeypatch, project, boundary, boot)
+    with declared_entry_dependency_traversal_scope_8616() as outer:
+        outer.census_deadline = 0.0
+        status, evidence = probe.boot_call(project, HEAD, CALLSITE, 0x1080, prove_return=True, with_prefix=True)
+    assert evidence["census_deadline_expired"]
+    assert status is not probe.BootCallStatus.RETURN_PROVED
