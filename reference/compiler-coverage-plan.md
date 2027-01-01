@@ -89,6 +89,44 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP193 Recheck exact scoped callee byte selections, 1 January 2027
+
+83937a707. GP192 reached 0x166e. In GP193 auth.log, the 0x129f and
+0x12a2 censuses both import the same 28 blocks of 0x12d8 under the
+same raw boot, image, artifact and boundary. Extend the traversal's
+existing callee byte record to a fresh scoped selection only when
+the raw source key is available. Charge and recheck that key against
+current bytes, producers and configuration. Require exact membership,
+artifact identity and the same root. Copy the map of frozen rows and
+restore all fetched spans and bytes. No cross-census scratch cache,
+prefix extension, branch verdict, callee simulation or call proof is
+transferred. Every call still obtains its current scope first.
+
+Evidence .cache/agent-tool-output/cov-1224/gp193/. The new scoped
+callee test in tests/ir/test_callee_local_feasibility.py failed on
+repeated row identity before this change. Controls cover a changed
+root, source refusal, map mutation and selection shrink/growth. 75
+source passed in 26.21s, 75 native in 38.11s, 340 adjacent native in
+131.68s, 50 installed in 12.15s. Existing lint-iteration exit 2 and
+ty exit 1 (475 diagnostics), normalized differences zero. No full gates.
+
+Repeat GP192 managed 0x11a0 --boot-call 0x12b3 --boot-managed.
+trial.json and installed edge.json agree on the first work stop.
+Simulation starts at 9998 local units versus 11847. In 0x1634 block
+0x1690, instruction 0x1692 row 76, local 20001/20000, shared
+127268/128000, 3049 raw, normalized and classified, 3048 materialized,
+one failure. Later 0x1254 exceeds shared during feasibility accounting,
+final shared 129929. Both exit 1. Source 44.17s, installed 51.38s
+also sets the request deadline flag, no individual census deadline row.
+
+Repeat GP191 suite commands using gp193-dos and gp193f-dos. Conditional
+full_program 255/255 in 151.96s. Both bodies identical to GP192 and three
+scalar dispatch calls retained. Dispatch matched 16/16 in 5.97s.
+Return, store and branch mutations yield 254, 2 and 1, all behavior_failed.
+Strict decompile_failed in 85.35s. Both suite exits 1. No new accepted cell.
+
+19:57:02 to 20:19:21 CET, 22m19s wall including build and replay waits.
+
 ### GP192 Defer service-loop bits across a scalar write, 1 January 2027
 
 77b761a24. A service loop may carry a proven branch and one

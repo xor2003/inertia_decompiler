@@ -8,6 +8,16 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP193 (83937a707). 75 focused and 340 adjacent native tests passed.
+DENSW conditional 255/255, dispatch 16/16, three mutations detected.
+Strict remains open. GP149 managed 0x12b3 now hits LOCAL work first
+at 0x1634 block 0x1690 instruction 0x1692 row 76. Compare the 0x16a1
+census and nested 0x129f simulation. Isolate the repeated row binding
+or transfer cost, keep exact scalar effects and both budgets. 0x1254
+later exceeds shared. See .cache/agent-tool-output/cov-1224/gp193/
+edge.json and trial.json. Never reuse a scoped path verdict based
+on a byte match.
+
 GP192 (77b761a24). 340 native passed. Conditional DENSW 255/255,
 dispatch 16/16, mutations detected, strict still fails. Reproduce
 GP149 using .cache/agent-tool-output/cov-1224/gp192/postdos.json.

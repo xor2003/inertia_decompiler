@@ -13350,3 +13350,13 @@ unknown (null budget_site). Compare the prior 0x166e census and
 the nested crossing in gp192/postdos.json. Keep both resource limits
 and require a completed proof before accepting. Strict DENSW retains
 call_preservation_unproved and terminal_jump_selector_window_unproved.
+
+### GP193 DENSW reaches the local bound in 0x1634
+
+The first exhausted budget moved from shared at 0x166e to local
+at 0x1692 row 76. Both GP193 source and installed GP149 probes
+record this site. The subsequent 0x1254 feasibility stop is a
+separate shared refusal. Installed run also crossed its deadline.
+Strict still records call_preservation_unproved and
+terminal_jump_selector_window_unproved. Require the complete
+managed projection and unconditional DOS replay for closure.
