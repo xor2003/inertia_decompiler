@@ -13139,3 +13139,9 @@ after DS changes and possible aliases. Reproduce with GP167.
 Closure requires proof that the final read observes the entry
 word on every reachable path, plus GP163 and strict DOS replay.
 The independent GP149 work limit still fails at 0x12b3.
+
+GP169 confirms equal DS and SS at the observed 0x12a2 call.
+Read-only scans now preserve the spill in isolation. The frontend
+still lacks a caller-bound proof that the dynamic stack allocation
+and subsequent stores stay disjoint from the return word. Retain
+the refusal until the IR proves those ranges under the exact call.

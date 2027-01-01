@@ -89,6 +89,44 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP169 Keep the return word across read-only scans, 1 January 2027
+
+a22623f85. A DS return spill survives decoded comparisons and
+read-only string operations, register arithmetic, ES loads and
+disjoint DS stores. Five added cases failed before the repair.
+The extended fixture follows DENSW's scan and setup up to the
+first DS replacement. Controls still reject arithmetic on memory,
+ES writes, REP STOS and replacing DS. Focused tests passed 47
+in source and installed modes, compiled coverage passed 230.
+Scoped lint and ty passed. Full gates were not run.
+
+Use GP167 with GP141f. The installed run still refuses 0x1630
+(3.62 s including startup). GP163 took 25.60 s. The caller
+0x12a2 reached 3482/3482/3482/3482/0 at 19990 local and 87968
+shared. The scoped boundary remains absent. The observed call row
+before the near call had DS = SS = ES = 0x174 and SP = 0x9ec.
+That equality belongs to this invocation only. It cannot authorize
+frontend-wide alias assumptions. Prove the caller-bound segment
+restoration and constrain DX before SUB SP,DX at 0x1572, then
+bound BX and DI stores including the last word at 0x162c.
+Use .cache/agent-tool-output/cov-1224/gp169/direct.log,
+quick.log (decoded path), installedquick.json and proof.json.
+
+GP149 took 37.20 s and still exceeded work at 0x12b3 with
+3049/3049/3049/3048/1, 20154 local and 88132 shared (edge.json).
+The excess 154 measures the first refusal only. The two available
+prior records cover 0x129a and 0x129f. The caller has branches
+before the first record (split.log). Keep the linear shortcut
+closed there and retain both limits.
+
+The conditional GP169 DOS rebuild matched 255/255, with both
+generated bodies identical to GP168 and all three scalar calls
+intact. All 16 helper inputs matched. RET, STORE and BRANCH
+mutations produced behavior_failed at 254, 2 and 1. Both suites
+exited 1. Strict GP169f still reports decompile_failed with
+terminal_jump_selector_window_unproved and call_preservation_unproved.
+See .cache/gp169-dos, .cache/gp169f-dos and gp169/controls.log.
+
 ### GP168 Prove intact near return words in direct DS slots, 1 January 2027
 
 The frontend now tracks a 16-bit POP from the intact entry return

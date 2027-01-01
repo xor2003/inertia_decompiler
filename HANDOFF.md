@@ -8,6 +8,13 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP169 (a22623f85) keeps direct DS spills through scans and register
+arithmetic. GP163 confirmed DS = ES = SS = 0x174, SP = 0x9ec before
+0x12a2 (gp169/direct.log). Use that invocation's proof only. Next
+bound DX at 0x1572 and writes through BX/DI up to 0x162c, including
+REP counts and segment restoration. The conditional DOS result is
+unchanged. Strict GP169f still fails. See the plan for the probes.
+
 GP168 (7f3ede8fc, e0c5a27a3) proves direct DS return spills when
 the word survives every path. Run GP148 with 0x14a6 --boot-call
 0x12a2 --boot-continuation (2.56 s). For DENSW the next step is
