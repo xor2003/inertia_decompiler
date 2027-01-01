@@ -13286,3 +13286,10 @@ entry record validation through segment closure. The IR owner must
 show current scope and bytes for any reuse. Verify against the same
 managed request and strict DOS run. Conditional 255/255 and three
 detected mutations leave both strict GP184 refusals open.
+
+### GP186 Source graph work and DENSW
+
+Fewer dictionary operations in source_graph_binding did not resolve
+the managed 0x12b3 deadline. GP186 edge.json reports callee_bytes at
+0x129f. Investigate branch demand in IR feasibility. Strict DOS still
+reports call_preservation_unproved and terminal_jump_selector_window_unproved.

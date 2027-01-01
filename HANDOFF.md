@@ -8,6 +8,13 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP186 (b06046f8a). Graph interning checks passed in both backends.
+GP149 still expires in 0x12b3. Next investigate feasibility scratch
+for CALLs after the last reachable CJMP. Check reverse reachability
+within the dangerous CFG, preserve cuts, loops reaching branches and
+observable hooks. Keep actual census and simulation. Test the managed
+worker before drawing conclusions. DENSW remains conditional only.
+
 GP185 (3afe9695a). Native resource diagnostics landed. GP149
 again.json reaches 0x12b3 and reports callee_bytes for 0x12a2 at
 12686 units. The deadline may precede its detection there.

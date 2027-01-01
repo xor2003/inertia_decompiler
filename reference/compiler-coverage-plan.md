@@ -89,6 +89,29 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP186 Reduce source graph interning work, 1 January 2027
+
+b06046f8a. GP185's final 643 samples included 249 immutable captures
+during register preservation. Retain each independent traversal. Use
+one dictionary lookup per visited identity and a private postorder
+marker instead of allocating tuples per edge. A shared leaf and its
+equal clone cost seven probes before and four after, preserving IDs.
+Scoped lint and ty passed. 108 source tests, 322 native and 108
+installed passed. Discarded a mixed-backend attempt. With both verified
+extensions loaded, one worker, warm 1537-record view, GC off, 22
+alternating batches of 16, median paired CPU ratios were 0.976 for
+capture and 0.980 for serialization. Each won 15/22 pairs.
+
+No end-to-end win established. Managed GP149 expired at 0x12b3 in
+callee_bytes for 0x129f at 12622 local, 124653 shared units in 50.64s.
+DENSW conditional full_program matched 255/255 in DOS, dispatch 16/16.
+Both generated bodies unchanged from GP185 including three scalar calls.
+Return 254, store 2 and branch 1 mutations failed behavior comparison.
+Strict decompile_failed. Both suite exits 1. No new acceptance.
+See .cache/agent-tool-output/cov-1224/gp186/ and .cache/gp186{,f}-dos/.
+
+17:10:04 to 17:23:53 CET, 13m49s wall including build and replay waits.
+
 ### GP185 Locate native census resource stops, 1 January 2027
 
 3afe9695a. Invocation observations now retain the last phase entered,
