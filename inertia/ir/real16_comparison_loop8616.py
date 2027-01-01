@@ -19,7 +19,7 @@ from inertia.frontend.x86_16.frontend_repeated_compare8616 import repeated_compa
 from inertia.ir import real16_edge_feasibility8616 as edge
 from inertia.ir import real16_invocation_domain as domain
 from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr
-from inertia.ir.real16_guarded_loop8616 import GuardedWalkBudget8616, guarded_loops_8616
+from inertia.ir.real16_guarded_loop8616 import GuardedWalkBudget8616, guarded_from_predecessors_8616, guarded_loops_8616
 from inertia.ir.real16_path_memory8616 import PathMemory8616, path_load_value_8616
 from inertia.ir.real16_repeated_compare8616 import RepeatedComparisonEffect8616
 from inertia.ir.real16_repeated_store8616 import RepeatedStoreStatus8616
@@ -61,20 +61,47 @@ def _reachable(start: int, adjacency: Mapping[int, Sequence[int]]) -> set[int]:
     return seen
 
 
+@dataclass(slots=True)
+class _LoopGraph8616:
+    """Lazy adjacency shared only by the candidates of one replay discovery."""
+
+    ctx: domain._PathCensusContext8616
+    blocks: Mapping[int, IRBlock]
+    scope: Collection[int]
+    excluded: Collection[tuple[int, int]]
+    adjacency: tuple[dict[int, list[int]], dict[int, list[int]]] | None = None
+    edge_count: int = 0
+
+    def for_component(self) -> tuple[dict[int, list[int]], dict[int, list[int]]]:
+        """Charge construction once and both reachability walks for every candidate."""
+        if self.adjacency is None:
+            forward: dict[int, list[int]] = {a: [] for a in self.scope}
+            reverse: dict[int, list[int]] = {a: [] for a in self.scope}
+            for a in self.scope:
+                successors = self.blocks[a].successor_addrs
+                self.edge_count += len(successors)
+                for b in successors:
+                    if b in forward and (a, b) not in self.excluded:
+                        forward[a].append(b)
+                        reverse[b].append(a)
+            self.ctx.work_units += len(forward) + self.edge_count
+            self.adjacency = (forward, reverse)
+        self.ctx.work_units += 2 * self.edge_count
+        return self.adjacency
+
+
 def comparison_loop_8616(
-    ctx: domain._PathCensusContext8616, blocks: Mapping[int, IRBlock], scope: Collection[int],
-    head: int, stop: int, excluded: Collection[tuple[int, int]],
+    graph: _LoopGraph8616, head: int, stop: int,
 ) -> ComparisonLoop8616 | None:
     """Find the comparison's component from admitted CFG edges, without pruning any edge."""
-    start = min((a for a in scope if repeated_comparison_encoding_8616(ctx.machine_bytes.get(a, b""))), default=None)
+    start = min((a for a in graph.scope if repeated_comparison_encoding_8616(graph.ctx.machine_bytes.get(a, b""))), default=None)
     if start is None:
         return None
-    return _loop_component_8616(ctx, blocks, scope, head, stop, excluded, start, counted=False)
+    return _loop_component_8616(graph, head, stop, start, counted=False)
 
 
 def counted_loop_8616(
-    ctx: domain._PathCensusContext8616, blocks: Mapping[int, IRBlock], scope: Collection[int],
-    head: int, stop: int, excluded: Collection[tuple[int, int]], owned: Sequence[Collection[int]],
+    graph: _LoopGraph8616, head: int, stop: int, owned: Sequence[Collection[int]],
 ) -> ComparisonLoop8616 | None:
     """Prefer a native LOOP, then try a writable self-loop with the same exact preflight.
 
@@ -82,6 +109,7 @@ def counted_loop_8616(
     leaving an inner copying block cyclic. Only an isolated component
     with a unique admitted entry and exit may use the fallback.
     """
+    ctx, blocks, scope, excluded = graph.ctx, graph.blocks, graph.scope, graph.excluded
     self_loop = None
     attempted = None
     for addr in sorted(scope):
@@ -99,28 +127,21 @@ def counted_loop_8616(
         encoding = ctx.machine_bytes.get(branch_site, b"")
         if attempted is None and len(encoding) == 2 and encoding[0] == 0xe2 and encoding[1] >= 0x80:
             attempted = addr
-            region = _loop_component_8616(ctx, blocks, scope, head, stop, excluded, addr, counted=True)
+            region = _loop_component_8616(graph, head, stop, addr, counted=True)
             if region is not None:
                 return region
     if self_loop is None or self_loop == attempted:
         return None
-    region = _loop_component_8616(ctx, blocks, scope, head, stop, excluded, self_loop, counted=True)
+    region = _loop_component_8616(graph, head, stop, self_loop, counted=True)
     return region if region is not None and len(region.members) == 1 else None
 
 
 def _loop_component_8616(
-    ctx: domain._PathCensusContext8616, blocks: Mapping[int, IRBlock], scope: Collection[int],
-    head: int, stop: int, excluded: Collection[tuple[int, int]], start: int, *, counted: bool,
+    graph: _LoopGraph8616, head: int, stop: int, start: int, *, counted: bool,
 ) -> ComparisonLoop8616 | None:
     """Derive a single-entry cyclic region from the already admitted machine graph."""
-    forward: dict[int, list[int]] = {a: [] for a in scope}
-    reverse: dict[int, list[int]] = {a: [] for a in scope}
-    for a in scope:
-        ctx.work_units += 1 + len(blocks[a].successor_addrs) * 3
-        for b in blocks[a].successor_addrs:
-            if b in forward and (a, b) not in excluded:
-                forward[a].append(b)
-                reverse[b].append(a)
+    ctx, blocks = graph.ctx, graph.blocks
+    forward, reverse = graph.for_component()
     members = frozenset(_reachable(start, forward) & _reachable(start, reverse))
     if head in members or (len(members) == 1 and start not in forward[start]):
         return None
@@ -482,10 +503,11 @@ def loop_replays_8616(
     head: int, stop: int, excluded: Collection[tuple[int, int]], service: ServiceLoop8616 | None,
 ) -> tuple[ComparisonLoopReplay8616, ...]:
     """Keep independent loop replays whose external entries use ordinary predecessor state."""
-    comparison = comparison_loop_8616(ctx, blocks, scope, head, stop, excluded)
+    graph = _LoopGraph8616(ctx, blocks, scope, excluded)
+    comparison = comparison_loop_8616(graph, head, stop)
     replays = () if comparison is None else (ComparisonLoopReplay8616(comparison),)
     owned = [region.members for region in (comparison, service) if region is not None]
-    counted = counted_loop_8616(ctx, blocks, scope, head, stop, excluded, owned)
+    counted = counted_loop_8616(graph, head, stop, owned)
     existing = [region for region in (comparison, service) if region is not None]
     if counted is not None and _independent_8616(counted, existing):
         existing.append(counted)
@@ -499,9 +521,14 @@ def loop_replays_8616(
         budget[0] -= len(region.members) + 1
         reserved.update(region.members)
         reserved.add(region.predecessor)
-    scans = guarded_loops_8616(
-        blocks, scope, head, ctx.stop_block_addr, excluded, budget, unavailable_members=reserved,
-    )
+    if graph.adjacency is None:
+        scans = guarded_loops_8616(
+            blocks, scope, head, ctx.stop_block_addr, excluded, budget, unavailable_members=reserved,
+        )
+    else:
+        scans = guarded_from_predecessors_8616(
+            blocks, scope, head, ctx.stop_block_addr, graph.adjacency[1], budget, reserved,
+        )
     ctx.work_units += remaining - budget[0]
     for scan in scans:
         candidate = ComparisonLoop8616(

@@ -179,3 +179,44 @@ def test_guard_discovery_cost_is_independent_of_reserved_header_width():
         assert not loop_replays_8616(ctx, blocks, set(blocks), 0, 40, (), service)
         costs.append(ctx.work_units)
     assert costs[0] == costs[1]
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_loop_discovery_filters_each_edge_once_per_scope(cut: bool) -> None:
+    """An acyclic comparison and a LOOP share only this invocation's admitted edges."""
+    from collections import Counter
+    from types import SimpleNamespace
+
+    from inertia.ir.real16_comparison_loop8616 import loop_replays_8616
+
+    probes = Counter()
+
+    class Excluded(set):
+        def __contains__(self, edge):
+            probes[edge] += 1
+            return super().__contains__(edge)
+
+    blocks = {block.addr: block for block in _inner_branch_loop(1).blocks}
+    machine = {10: b"\xf3\xa6", 20: b"\xe2\xfe", 30: b"\x90"}
+    ctx = SimpleNamespace(work_units=0, work_limit=20000, stop_block_addr=40, machine_bytes=machine)
+    excluded = Excluded({(30, 20)} if cut else ())
+    loops = loop_replays_8616(ctx, blocks, set(blocks), 0, 40, excluded, None)
+    assert [replay.region.members for replay in loops] == ([] if cut else [{20, 30}])
+    assert probes == Counter((a, b) for a, block in blocks.items() for b in block.successor_addrs)
+
+
+def test_loop_graph_charges_both_walks_on_reuse() -> None:
+    """Only construction is shared. Every candidate still owes both edge walks."""
+    from types import SimpleNamespace
+
+    from inertia.ir.real16_comparison_loop8616 import _LoopGraph8616
+
+    blocks = {block.addr: block for block in _inner_branch_loop(1).blocks}
+    ctx = SimpleNamespace(work_units=0)
+    graph = _LoopGraph8616(ctx, blocks, set(blocks), {(30, 20)})
+    edges = sum(len(block.successor_addrs) for block in blocks.values())
+    forward, reverse = graph.for_component()
+    assert ctx.work_units == len(blocks) + 3 * edges
+    assert forward[30] == [] and reverse[20] == [10]
+    graph.for_component()
+    assert ctx.work_units == len(blocks) + 5 * edges

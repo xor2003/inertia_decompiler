@@ -121,6 +121,14 @@ def guarded_loops_8616(
         for target in blocks[addr].successor_addrs:
             if target in scope and (addr, target) not in excluded:
                 predecessors.setdefault(target, []).append(addr)
+    return guarded_from_predecessors_8616(blocks, scope, head, stop, predecessors, budget, unavailable_members)
+
+
+def guarded_from_predecessors_8616(
+    blocks: Mapping[int, IRBlock], scope: Collection[int], head: int, stop: int | None,
+    predecessors: Mapping[int, list[int]], budget: list[int], unavailable_members: Collection[int],
+) -> tuple[GuardedLoop8616, ...]:
+    """Discover guarded regions from the current scope's already filtered incoming edges."""
     boundaries = {head} if stop is None else {head, stop}
     boundaries.update(unavailable_members)
     regions: list[GuardedLoop8616] = []
