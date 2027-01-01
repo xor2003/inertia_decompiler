@@ -89,7 +89,7 @@ def unproved_details(entry: UnprovedDeclaredEntry8616) -> dict[str, object]:
 
 
 def census_summary(rows: list[InvocationCensusObservation8616]) -> dict[str, object]:
-    """Index the first typed budget refusal without adding overlapping parent and child costs."""
+    """Index work and deadline refusals separately in census exit order."""
     visits = Counter((row.function_addr, row.callsite_addr) for row in rows)
     first = next(
         (
@@ -105,6 +105,14 @@ def census_summary(rows: list[InvocationCensusObservation8616]) -> dict[str, obj
     )
     return {
         "first_exhaustion": first,
+        "first_deadline": next(
+            (
+                {"index": index, "function_addr": row.function_addr, "callsite_addr": row.callsite_addr}
+                for index, row in enumerate(rows)
+                if row.failure is Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED
+            ),
+            None,
+        ),
         "repeated_sites": [
             {"function_addr": function, "callsite_addr": site, "visits": count}
             for (function, site), count in visits.most_common() if count > 1

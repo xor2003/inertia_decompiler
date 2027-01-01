@@ -89,6 +89,31 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP152 Separate deadline and work failures in census reports, 1 January 2027
+
+Repeat the handoff LONGSHFT.EXE 0x223e projection. Inspect
+`census_summary.first_deadline` for the earliest typed census deadline
+in exit order, independently of `first_exhaustion` for charged work.
+The regression failed on a missing field before the change. Scoped
+lint and ty clean, 26 tool tests passed.
+
+Evidence under .cache/agent-tool-output/cov-1224/gp152. The initial
+long.json reached a deadline at 0x2329 and another at 0x2277. The
+old work summary alone reported no exhaustion. With the saved pre-GP151
+cache extension and current probe, prior.json first exceeded local work
+at 0x2371 (20057) and then reported a deadline at 0x2395. With the
+installed GP151 extension, after.json reached 0x2371 in 19542 units.
+First local exhaustion moved to index 9 at 0x2395, instruction 0x2237
+in 0x222b, 20028/20000 local, 115218/128000 shared. Counts 4141 raw,
+4141 normalized, 4141 classified, 4139 materialized, 2 failures.
+The next census exceeded shared work. No deadline in this last run.
+Both probes exited 1. No timing comparison under load.
+
+Binary and declaration hashes match GP83. GP83 reached 0x23dd.
+Through 0x2305 shared work grew from 41748 to 45598 since GP83,
+despite savings from GP151. Compare repeated helper transfers before
+changing any proof. Tool-only change, no new cell or acceptance credit.
+
 ### GP151 Avoid a second private copy of warm callee blocks, 1 January 2027
 
 599a878e8. Use the existing clone provenance check for nonterminal

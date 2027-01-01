@@ -8,6 +8,11 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP152 adds census_summary.first_deadline alongside first_exhaustion.
+LONGSHFT 0x223e now first exceeds local work at 0x2395 in gp152/after.json
+(index 9, instruction 0x2237 in 0x222b, 20028/20000). Compare the
+first six costs with GP83 before relying on the older stopping site.
+
 GP151 (599a878e8) removes a private copy for warm callee selections.
 Native 110 passed. Repeat GP149 on a quiet host. In gp151/edge.json
 work through 0x1354 fell by 192, but the deadline expired under load

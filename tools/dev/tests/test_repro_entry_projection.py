@@ -78,7 +78,7 @@ def test_setup_refusal_preserves_structured_cause_and_exception(monkeypatch, tmp
     assert report["details"] == {"pending": [67]}
     assert report["binary_sha256"] == sha256(b"MZ").hexdigest()
     assert report["declaration_sha256"] == sha256(b"{}").hexdigest()
-    assert report["census_summary"] == {"first_exhaustion": None, "repeated_sites": []}
+    assert report["census_summary"] == {"first_exhaustion": None, "first_deadline": None, "repeated_sites": []}
     assert report["function_addr"] == report["address"] == 66
 
 
@@ -371,3 +371,24 @@ def test_managed_boot_call_reports_inherited_deadline(monkeypatch):
         status, evidence = probe.boot_call(project, HEAD, CALLSITE, 0x1080, managed=True)
     assert evidence["census_deadline_expired"]
     assert status is not probe.BootCallStatus.PROVED
+
+
+def test_first_census_deadline_survives_later_retries():
+    """Report the earliest expired census independently of work and semantic refusals."""
+    from dataclasses import replace
+
+    failure = probe.Real16InvocationFailure8616
+    row = probe.InvocationCensusObservation8616(
+        0x223E, 0x2329, failure.CENSUS_DEADLINE_EXCEEDED, None, 13122, 20000, 58720, 128000,
+        1, 1, 1, 0, 1, 0.2,
+    )
+    semantic = replace(row, failure=failure.CALL_BOUNDARY_UNPROVEN, elapsed_s=70)
+    work = replace(row, failure=failure.CENSUS_WORK_EXCEEDED, local_work_units=20054)
+    later = replace(row, callsite_addr=0x2277)
+    assert probe.census_summary([semantic, work])["first_deadline"] is None
+    report = probe.census_summary([semantic, row, later])
+    assert report["first_exhaustion"] is None
+    assert report["first_deadline"] == {"index": 1, "function_addr": 0x223E, "callsite_addr": 0x2329}
+    both = probe.census_summary([work, row])
+    assert both["first_exhaustion"]["index"] == 0
+    assert both["first_deadline"] == report["first_deadline"]

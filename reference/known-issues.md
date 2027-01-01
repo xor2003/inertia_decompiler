@@ -13016,3 +13016,10 @@ evidence at 0x1110 and unproved call preservation at 0x11a0.
 GP151 retains GP150 as the deepest managed DENSW trace. At load
 around 20 the GP151 request expired after 0x1354, before the local
 limit could be checked again. Keep the 0x12b3 issue open.
+
+### GP152 LONGSHFT work regression relative to GP83
+
+Current declared entry first exceeds local work at 0x2395. The same
+input reached 0x23dd in GP83. GP151 improved the first failing site
+relative to its immediate predecessor. The source of the longer-term
+growth remains open. Compare gp152/after.json with gp83/installed.json.
