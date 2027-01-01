@@ -4788,7 +4788,7 @@ def _callee_closure_8616(
     resolution: _CalleeResolution8616,
     invocation_scope: Real16InvocationDomain8616 | None = None,
     callsite: DecodedDirectCallsite8616 | None = None,
-) -> object:
+) -> tuple[SegmentEffectClosureResult8616 | None, EntryDomainCallPreservationFailure8616 | None]:
     """Share the existing bounded traversal across one callee construction.
 
     Coverage, state and effect closure consult the same parent/domain facts.
@@ -5512,6 +5512,7 @@ def _return_call_evidence_8616(
     resolution: _CalleeResolution8616,
 ) -> object:
     """Bind a supplied return witness to the exact caller row before consuming its effects."""
+    from .invocation_indirect_target import InvocationIndirectTarget8616
     from .real16_invocation_domain import Real16CallChainLink8616, Real16InvocationDomain8616
 
     if type(domain) is not Real16InvocationDomain8616 or domain.project is not project:
@@ -5528,7 +5529,8 @@ def _return_call_evidence_8616(
     if not any(row.addr == domain.callsite_addr and row.op == "RET"
                for block in chain.callee_artifact.blocks for row in block.instrs):
         view = _indirect_callee_view_8616(project, chain.callee_artifact, chain.callee_boundary, domain)
-        if (view is None or view.discovery.return_spill is None
+        if (view is None or type(view.discovery) is not InvocationIndirectTarget8616
+                or view.discovery.return_spill is None
                 or view.discovery.instruction_addr != domain.callsite_addr or not view.complete_for(domain)):
             return None
     closure, refusal = _callee_closure_8616(project, encoded[1], resolution, domain, entry)
