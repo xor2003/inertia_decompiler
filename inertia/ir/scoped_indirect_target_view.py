@@ -27,7 +27,6 @@ from inertia.frontend.x86_16.frontend_function_boundary import ConditionalReturn
 from .core import IRBlock, IRFunctionArtifact, IRValue, MemSpace
 from .entry_jump_domain import (
     EntryJumpDomainApplicationStatus8616,
-    _source_digest_8616,
     apply_entry_jump_domain_8616,
     prove_entry_jump_domains_8616,
 )
@@ -52,6 +51,7 @@ from .segment_call_preservation import (
     settle_indirect_rediscovery_8616,
     traversal_indirect_rediscovery_8616,
 )
+from .source_graph_binding import ImmutableSourceGraphFacts8616, capture_immutable_source_graph_facts_8616
 from .vex_import import IRImportRefusalReason8616, raw_x86_16_import_bundle_for_artifact_8616
 from .vex_terminal_jump import TerminalJumpEvidence8616
 
@@ -73,7 +73,7 @@ class ScopedIndirectTargetView8616:
     invocation_scope: Real16InvocationDomain8616
     terminal_evidence: Mapping[cython.longlong, TerminalJumpEvidence8616]
     invocation_resolver: Callable[[int], Real16InvocationDomain8616 | None] | None
-    source_digest: object
+    source_facts: ImmutableSourceGraphFacts8616 = field(repr=False)
     failure: ScopedIndirectTargetFailure8616 | None
     raw_fact_count: cython.longlong
     normalized_fact_count: cython.longlong
@@ -137,7 +137,7 @@ def prove_scoped_indirect_target_view_8616(
     view = ScopedIndirectTargetView8616(
         project, artifact, boundary, discovery, invocation_scope,
         MappingProxyType(dict(terminal_evidence)), invocation_resolver,
-        _source_digest_8616(artifact.function_addr, artifact.blocks), None,
+        capture_immutable_source_graph_facts_8616(artifact.function_addr, artifact.blocks, artifact.refusals), None,
         1, 1, 1, 0, 1,
     )
     with segment_call_dependency_traversal_scope_8616():
@@ -243,7 +243,12 @@ def _effective_source(view: ScopedIndirectTargetView8616) -> IRFunctionArtifact 
     block: object
     raw, receipt, boundary = view.source_artifact, view.discovery, view.boundary
     if (operator.ne(raw.function_addr, receipt.function_addr) or operator.ne(boundary.addr, raw.function_addr)
-            or operator.ne(_source_digest_8616(raw.function_addr, raw.blocks), view.source_digest)):
+            or type(view.source_facts) is not ImmutableSourceGraphFacts8616):
+        return None
+    # Canonical graph equality covers every block record. Mirrored function
+    # refusals are independent evidence and must survive both callback boundaries.
+    live = capture_immutable_source_graph_facts_8616(raw.function_addr, raw.blocks, raw.refusals)
+    if live != view.source_facts or live.function_refusals != view.source_facts.function_refusals:
         return None
     edges = boundary.conditional_edges
     if len(edges) != 1 or (edges[0].block_addr, edges[0].instruction_addr, edges[0].target_addr) != (

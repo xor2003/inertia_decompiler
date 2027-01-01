@@ -464,3 +464,14 @@ def test_spill_exit_reuses_candidate_but_replays_independent_proof():
         assert view.discovery is discovery
         parent.project.loader.memory.store(discovery.instruction_addr, b"\x90")
         assert not view.complete_for(scope)
+
+
+def test_late_mirrored_refusal_change_revokes_an_indirect_view():
+    """A matching raw block table cannot replace the original function refusal census."""
+    view, scope = _native_view()
+    raw = view.source_artifact
+    assert view.cfg_projection_for(scope) is not None
+    mirrored = next(item for block in raw.blocks for item in block.refusals)
+    object.__setattr__(raw, "refusals", () if raw.refusals else (mirrored,))
+    assert view_owner._effective_source(view) is None
+    assert view.cfg_projection_for(scope) is None

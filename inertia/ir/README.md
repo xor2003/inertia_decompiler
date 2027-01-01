@@ -929,6 +929,14 @@ exercise both native loop layouts and unknown/conflicting visited backedges.
 
 ### Selector consumption of invocation-proven indirect edges
 
+The indirect view retains `source_facts`, an immutable snapshot of the
+ordered raw graph and the original function-level refusals. At each
+projection boundary compare both the graph and the separate refusal tuple.
+Deleting a mirrored refusal from the function revokes the view even when
+the same block-level refusal survives. No serialized digest is needed for
+this internal comparison. Public entry-jump proof bindings retain their
+canonical digest contract.
+
 Selector induction may consume `ScopedIndirectTargetView8616` only through its
 fresh projection under the callee's exact invocation. The control adapter keeps
 the native indirect JMP, binds its exact raw instruction object and full fetched
