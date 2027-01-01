@@ -8,6 +8,14 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP166 (142afd6d3) closes the 0x12a2 caller census at 19990/20000
+with 3482 facts. The call binding exists. The scoped callee 0x14a6
+still lacks a proven return at 0x1630. See gp166/direct.log and
+quick.log for near_return_continuation_memory_form_unproved. Next
+make the 5.33 s isolated probe durable. Keep the full GP163 check,
+separate GP149 failure at 0x12b3 and both budget limits. No strict
+acceptance yet.
+
 GP165 (a7b54b85b) stages scalar copy loops. GP163 probes in
 gp165/{proof,edge}.json both save 787 units at 0x16a1, with all
 1520 facts. At 0x12b3 work now stops at 0x1692 row 47 in private

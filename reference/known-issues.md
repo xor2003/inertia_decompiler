@@ -13113,3 +13113,13 @@ The 0x12a2 probe stops outside a scalar charge. See gp165/edge.json
 and proof.json. Isolate costs before 0x1634 without eliding 0x12d8
 service effects. Strict gp165f-dos still requires selector and call
 preservation proofs. Declared comparisons do not close these issues.
+
+### GP166 Scoped return after successful parent census, 1 January 2027
+
+The 0x12a2 census now closes all 3482 facts. The direct call
+binding survives. Scoped bounds for 0x14a6 still fail because
+the terminal at 0x1630 has no proven memory continuation.
+See gp166/direct.log and quick.log. The frontend near-return
+proof must distinguish return-word transport from unproved
+writes, alternate entry and segment changes. Keep the GP149
+work overrun and strict selector and preservation refusals open.

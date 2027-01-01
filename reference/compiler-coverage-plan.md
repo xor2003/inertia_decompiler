@@ -89,6 +89,57 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP166 Close the 0x12a2 caller census, 1 January 2027
+
+142afd6d3. Repeat GP163 with the strict GP141f image and receipt.
+In gp166/trace.log GP165 paid 200 rows to check the 0x1671
+preheader for control and then repeated its known-bits transfer.
+Keep the terminal choice only after a complete call-free scalar
+transfer and consume it only for the identical block, entry and
+exit. On missing evidence retain the existing independent walk.
+Defer the writable self-edge scan until native LOOP discovery
+misses. During component discovery, no vertex outside the forward
+closure can lie on a return path. Stop the reverse walk there and
+charge all inspected incoming edges. The full forward pass and
+adjacency construction keep their original charges.
+
+Compare source.json, second.json and third.json in
+`.cache/agent-tool-output/cov-1224/gp166`. Guard reuse moves
+the 0x12a2 failure to row 35 of 0x1698. Deferring the fallback
+scan reaches row 129. Restricting the reverse walk closes the
+census. Installed proof.json (27.24 s) agrees with third.json,
+0x16a1 local 8011 with 1520/1520/1520/1520/0 and 0x12a2 local
+19990/20000, shared 87968/128000, 3482/3482/3482/3482/0. No
+deadline or exhaustion. The return probe still exits 1 parent_unbound.
+
+The diagnostic direct.log shows a successful invocation and missing
+scoped bounds at 0x14a6. The frame premise exists, with 86 blocks
+and 128 edges. At block 0x162a the terminal 0x1630 refuses with
+near_return_continuation_memory_form_unproved, 1/1/1/0/1. Keep the
+indirect edge until the transported return word, all intervening
+effects and the matching memory read are proven. GP149 edge.json
+(33.18 s) separately fails at 0x12b3, local 20154, shared 88132,
+3049/3049/3049/3048/1, no scalar budget site or deadline.
+
+The small JCXZ case replayed twice before and never after. Keep
+the unknown-bypass and changed-input controls. The self-edge test
+failed on two redundant store-search rows. The graph tests retain
+construction and both walk charges, including incoming edges from
+outside the forward closure. The join test double now checks that an
+ordinary non-loop block has no observation. Source and installed
+tests 74 passed, native selection 294 passed. Scoped lint and ty
+still fail in the invocation owner with 19 and 482 diagnostics,
+unchanged after normalizing line numbers. No full gates.
+
+Declared gp166-dos timed out at main after 165 s under load.
+Identical image, unchanged limits in gp166r-dos, full program
+conditional (suite exit 1). 1f60 and 1ff0 identical to GP165
+including all three word dispatch calls. DOS matched 255/255 and
+16/16 dispatch inputs. RET 254, STORE 2 and BRANCH 1 all failed
+as expected.
+Strict gp166f-dos (same GP141f executable) exited 1 with
+terminal_jump_selector_window_unproved and call_preservation_unproved.
+
 ### GP165 Use scalar guard evidence in counted copying loops, 1 January 2027
 
 a7b54b85b. Repeat GP163 with the same GP141f input. In the ordinary
