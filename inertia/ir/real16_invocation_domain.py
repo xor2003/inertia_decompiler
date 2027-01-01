@@ -766,6 +766,16 @@ class Real16InvocationRefusalSite8616:
 
 
 @dataclasses.dataclass(frozen=True)
+class InvocationBudgetSite8616:
+    """Scalar row reached but not classified because its work charge exceeded the budget."""
+
+    function_addr: int
+    block_addr: int
+    instruction_addr: int
+    row_index: int
+
+
+@dataclasses.dataclass(frozen=True)
 class InvocationCensusObservation8616:
     """Diagnostic snapshot at census exit, before optional prefix capture or admission."""
 
@@ -783,6 +793,7 @@ class InvocationCensusObservation8616:
     materialized_count: int
     failure_count: int
     elapsed_s: float
+    budget_site: InvocationBudgetSite8616 | None = None
 
 
 _CENSUS_OBSERVATIONS_8616: ContextVar[list[InvocationCensusObservation8616] | None] = ContextVar(
@@ -1644,6 +1655,7 @@ class _PathCensusContext8616:
     #: The first classified instruction row the census refused — real
     #: diagnostic evidence for the exact failing site, never a guess.
     first_failure_site: Real16InvocationRefusalSite8616 | None = None
+    budget_site: InvocationBudgetSite8616 | None = None
     #: Per-edge feasibility verdicts computed once between byte binding
     #: and path-callee/effect simulation; ``live_blocks`` is the scope
     #: both later phases consume.
@@ -3444,6 +3456,15 @@ def _transfer_row_failure_8616(
     return None
 
 
+def _scalar_budget_site_8616(
+    artifact: IRFunctionArtifact, block: IRBlock, instruction: IRInstr, row: tuple[int, int],
+) -> InvocationBudgetSite8616 | None:
+    """Keep exact machine coordinates separate from classified refusal evidence."""
+    if type(instruction.addr) is int and type(artifact.function_addr) is int and type(block.addr) is int:
+        return InvocationBudgetSite8616(artifact.function_addr, block.addr, instruction.addr, row[1])
+    return None
+
+
 @cython.ccall
 def _simulate_instruction_8616(
     ctx: _PathCensusContext8616,
@@ -3472,6 +3493,7 @@ def _simulate_instruction_8616(
     ctx.raw_facts.add(row)
     ctx.work_units += 1
     if _census_work_exceeded_8616(ctx):
+        ctx.budget_site = _scalar_budget_site_8616(artifact, block, instruction, cast(tuple[int, int], row))
         return Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED
     ctx.normalized_facts.add(row)
     ctx.classified_facts.add(row)
@@ -10324,6 +10346,7 @@ def _observe_census_exit_8616(
             artifact.function_addr, callsite_addr, failure, ctx.first_failure_site,
             ctx.work_units, ctx.work_limit, traversal.census_work_units, traversal.census_work_limit,
             *counts, time.perf_counter() - started,
+            ctx.budget_site if failure is Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED else None,
         ))
 
 

@@ -440,3 +440,18 @@ def test_boot_with_prefix_reports_inherited_deadline(monkeypatch):
         status, evidence = probe.boot_call(project, HEAD, CALLSITE, 0x1080, prove_return=True, with_prefix=True)
     assert evidence["census_deadline_expired"]
     assert status is not probe.BootCallStatus.RETURN_PROVED
+
+
+def test_summary_includes_nested_budget_site_only_for_work_refusal():
+    from dataclasses import replace
+
+    from inertia.ir.real16_invocation_domain import InvocationBudgetSite8616
+
+    row = probe.InvocationCensusObservation8616(
+        1, 2, probe.Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED, None,
+        21, 20, 81, 100, 1, 0, 0, 0, 0, 0.1, InvocationBudgetSite8616(3, 4, 5, 6),
+    )
+    assert probe.census_summary([row])["first_exhaustion"]["budget_site"] == {
+        "function_addr": 3, "block_addr": 4, "instruction_addr": 5, "row_index": 6,
+    }
+    assert probe.census_summary([replace(row, failure=None)])["first_exhaustion"] is None

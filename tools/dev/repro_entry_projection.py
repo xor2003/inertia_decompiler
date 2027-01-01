@@ -97,6 +97,7 @@ def census_summary(rows: list[InvocationCensusObservation8616]) -> dict[str, obj
                 "index": index,
                 "local_excess": max(0, row.local_work_units - row.local_work_limit),
                 "shared_excess": max(0, row.shared_work_units - row.shared_work_limit),
+                **({"budget_site": asdict(row.budget_site)} if row.budget_site is not None else {}),
             }
             for index, row in enumerate(rows)
             if row.failure is Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED

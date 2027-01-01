@@ -693,3 +693,31 @@ def test_blocked_grandparent_requires_an_exclusive_chain(monkeypatch, alternate)
     imports.clear()
     assert resolve(project, 0x10030, 0x10031, source, session) is None
     assert imports == [0x10030]
+
+
+@pytest.mark.parametrize("address", [102, None])
+def test_scalar_budget_observation_keeps_nested_unclassified_row_separate(address):
+    """A resource stop names the nested row only when its machine address is known."""
+    from types import SimpleNamespace
+
+    from inertia.ir import real16_invocation_domain as owner
+    from inertia.ir.core import IRBlock, IRInstr
+    from inertia.ir.real16_path_memory8616 import PathMemory8616
+
+    ctx = SimpleNamespace(
+        raw_facts=set(), work_units=0, accounted_work_units=0, work_limit=0,
+        first_failure_site=None, budget_site=None,
+    )
+    block = IRBlock(100, (IRInstr("MOV", None, (), addr=address),))
+    failure = owner._simulate_instruction_8616(
+        ctx, SimpleNamespace(function_addr=96), block, block.instrs[0], {}, {}, {}, set(), PathMemory8616(), (100, 0),
+    )
+    assert failure is owner.Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED
+    observations = []
+    owner._observe_census_exit_8616(observations, 0.0, ctx, SimpleNamespace(function_addr=64), 70, failure, (1, 0, 0, 0, 0))
+    observation, = observations
+    assert observation.refusal_site is None
+    if address is None:
+        assert observation.budget_site is None
+    else:
+        assert observation.budget_site == owner.InvocationBudgetSite8616(96, 100, 102, 0)
