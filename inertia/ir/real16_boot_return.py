@@ -643,13 +643,11 @@ def prepare_boot_prefix_8616(
     if isinstance(boot, Real16InvocationFailure8616) or startup_policy(boot.environment) is None:
         return ()
     first = first_linear_call_8616(body, target)
-    if first is None:
-        return ()
     allowed = owner._prefix_call_sites_8616(body, target)
-    if first not in allowed:
+    if first is not None and first not in allowed:
         return ()
     records: tuple[EntryDomainCallPreservation8616, ...] = ()
-    for site in _mandatory_boot_prefix_8616(body, target, first):
+    for site in _mandatory_boot_prefix_8616(body, target, first, allowed):
         if site not in allowed:
             break
         record = boot_return_record_8616(project, source, body, boundary, site, records)
@@ -660,15 +658,32 @@ def prepare_boot_prefix_8616(
 
 
 def _mandatory_boot_prefix_8616(
-    body: IRFunctionArtifact, target: int, first: int,
+    body: IRFunctionArtifact, target: int, first: int | None, allowed: frozenset[int],
 ) -> tuple[int, ...]:
-    """Schedule unambiguous dominating calls before the query, never the query itself."""
+    """Schedule dominating calls only. Every invocation still needs its own proof."""
+    fallback = () if first is None else (first,)
     sites = _return_suffix(body, target)
-    if not sites or sites[0] != first or sites.count(target) != 1:
-        return (first,)
+    if sites.count(target) != 1 or (first is not None and sites[0] != first):
+        return fallback
     prior = sites[:sites.index(target)]
     if len(set(prior)) != len(prior):
-        return (first,)
+        return fallback
+    if first is None:
+        # Optional calls remain obligations of the ordinary invocation
+        # census. Do not schedule them or let them alias a mandatory site.
+        required = set(prior)
+        if not required or not required.issubset(allowed):
+            return ()
+        occurrences = sum(
+            1 for block in body.blocks for row in block.instrs
+            if row.op == "CALL" and row.addr in required
+        )
+        if occurrences != len(prior):
+            return ()
+        # Without a linear entry, seed only the first dominator. A
+        # speculative later census can exhaust its budget before the
+        # query can request the next missing boundary itself.
+        return prior[:1]
     return prior
 
 

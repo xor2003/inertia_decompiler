@@ -759,6 +759,10 @@ def test_boot_prefix_preparation_requires_a_linear_prior_call() -> None:
     ("interrupt", (0x1012,)),
     ("duplicate", (0x1012,)),
     ("failed_prior", (0x1012,)),
+    ("diamond", (0x1012,)),
+    ("early_optional", (0x1012,)),
+    ("ambiguous", ()),
+    ("bypass", ()),
 ])
 def test_prepare_boot_prefix_demands_only_proven_preceding_calls(
     monkeypatch: pytest.MonkeyPatch, linear_boot_body: IRFunctionArtifact,
@@ -786,7 +790,17 @@ def test_prepare_boot_prefix_demands_only_proven_preceding_calls(
         "duplicate": (second, second),
     }
     continuation = replace(continuation, instrs=continuations.get(shape, (second,)))
-    body = replace(linear_boot_body, blocks=(head, tail, continuation, query))
+    prefix = (head,)
+    if shape in ("diamond", "early_optional", "ambiguous", "bypass"):
+        arm = IRBlock(0x1005, (replace(head.instrs[0], addr=0x1005),), successor_addrs=(tail.addr,))
+        if shape == "early_optional":
+            arm = replace(arm, instrs=(replace(second, addr=arm.addr),))
+        if shape == "ambiguous":
+            arm = replace(arm, instrs=(second,))
+        if shape == "bypass":
+            arm = replace(arm, successor_addrs=(query.addr,))
+        prefix = (replace(head, successor_addrs=(tail.addr, arm.addr)), arm)
+    body = replace(linear_boot_body, blocks=(*prefix, tail, continuation, query))
 
     source = SimpleNamespace(boot=object())
     boundary = object()
