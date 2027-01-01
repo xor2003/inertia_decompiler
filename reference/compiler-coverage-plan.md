@@ -89,6 +89,55 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP201 Authenticate a queried call on loop backedges, 1 January 2027
+
+185f3d09a. Evidence .cache/agent-tool-output/cov-1224/gp201/.
+A small BP-framed counter reproduces GP200. short.out and short.err
+show the 0x104d increment has authenticated bytes but empty input
+registers, store_address_unproven in 0.048s of census. The caller
+kept only the query snapshot and propagated a cleared state to the
+next iteration. A live continuation reaching the same CALL needs its
+own return effects. Include its callee bytes in the manifest and
+apply the ordinary authenticated crossing after taking the pre-call
+snapshot. Preserve interrupt replay and one-shot call prefixes.
+A syntactic backedge requests independent evidence in the nested
+prefix probe. Only live edges require it. No current query may serve
+as its own premise.
+
+Focused pytest tests/ir/test_raw_boot_call_prefix.py -k queried_loop_call
+failed twice before and passed twice after. Missing proof now refuses
+at the call, an independently bound RET retains BP. The CLI test
+-k independent_loop_return also failed before and passed after.
+Seven order-dependent failures reproduced on master (baseline) and
+source (source). The temporary spy domain escaped into the scoped
+view via lazy import. Preload that consumer against the canonical
+owner. The single temporary_domain test went red to green.
+Expanded source 232 passed, projection tests 46 passed. Native 278
+passed in 51.08s, installed six in 7.46s. architecture-check-fast
+passed. Scoped boot and tool lint and ty passed. Invocation domain
+lint exit 2 on existing findings and ty exit 1 with 470 versus 475
+baseline diagnostics, no new normalized findings. No broad gate.
+
+GP200 command on installed master, installed.json exit 1 in 39.49s
+with no deadline expiry. Parent 5260/5260/5260/5260/0 at 105757.
+Row 20 call_boundary_unproven at 0x11c8 in 0x11bf, before alias
+loss on the backedge, 523/523/523/522/1 at 111912/128000. The
+enclosing return and the child prefix now point to the same CALL.
+
+.cache/gp201-dos conditional full_program 255/255 in 110.51s.
+Both 1f60 and 1ff0 C outputs match GP199 byte for byte with three
+scalar dispatch calls. dispatch 16/16 in 6.67s. Negative return
+254, store 2 and branch 1 all behavior_failed. .cache/gp201f-dos
+strict decompile_failed in 62.37s, call_preservation_unproved and
+terminal_jump_selector_window_unproved. Both suites exit 1, no
+new strict acceptance.
+
+Installed GP199 enclosing return with-prefix.json exit 1 in 47.30s.
+Same row 20 site 0x11c8, counts 534/534/534/533/1 at 113829 units.
+Fallback row 25 exhausts shared work at 129176, no deadline expiry.
+
+22:19:00 to 22:33:45 CET, 14m45s wall including build and replay waits.
+
 ### GP200 Isolate a nested CALL prefix, 1 January 2027
 
 291226999. Evidence .cache/agent-tool-output/cov-1224/gp200/. GP199

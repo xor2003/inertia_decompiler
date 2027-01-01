@@ -13424,3 +13424,12 @@ from an unresolved address in the raw IR census. The separate
 whole return first refuses the call at 0x11c8. The fallback
 recollects boot evidence during the scoped jump proof. Preserve
 both reproducers and never infer a child return from a prefix.
+
+### GP201 A repeated CALL needs its own return proof
+
+The GP200 loop increment no longer receives an invented empty caller
+state. The independent leaf fixture proves its prefix. Missing return
+evidence stops at the queried call before the backedge. Installed
+DENSW refuses 0x11c8. Check the selected record for 0x1110 in
+prove_nested_boot_prefix_8616, preserving the typed cause before
+changing selector or return handling. The full strict gate is open.

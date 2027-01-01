@@ -8,6 +8,18 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP201 (185f3d09a). GP200 command now reaches call_boundary_unproven
+at 0x11c8 in 39.49s, no deadline expiry. The BP-4 symptom came from
+clearing all registers at the queried call even on live backedges.
+See tests/ir/test_raw_boot_call_prefix.py -k queried_loop_call and
+tools/dev/tests/test_repro_entry_projection.py -k independent_loop_return.
+Next inspect the universal_only collector result in
+prove_nested_boot_prefix_8616 before _derive. Preserve its typed
+cause. Determine which independent evidence can bind the near call
+0x11c8 to 0x1110 and its switch without using the queried prefix
+as its own premise. See GP138/139, GP199 and GP200. Native 278 tests
+passed. DOS conditional passed with mutations, strict still open.
+
 GP200 (291226999). Use the exact GP200 command in the plan to
 isolate 0x11c8 with --boot-child-prefix. The GP199 whole return and
 the isolated prefix have different first failures. gp200/child.json
