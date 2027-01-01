@@ -56,7 +56,7 @@ installed build. Measure the same inputs before and after. Report work
 units separately from wall time. Keep full gates at their documented
 checkpoints.
 
-**Example using GP147.** From the repository root, this Bash probe uses
+**Example using GP148.** From the repository root, this Bash probe uses
 the retained GP141f strict input. If it is missing, regenerate the strict
 cell and use its matching executable and launch receipt together. Record
 the new identity before comparing results.
@@ -66,7 +66,7 @@ case_dir=.cache/gp141f-dos/dense_switch-msc51-small/case-000
 mkdir -p .cache/agent-tool-output
 log_dir=$(mktemp -d .cache/agent-tool-output/boot-return.XXXXXX)
 rc=0
-PYTHON_JIT=1 PYTHONHASHSEED=0 nice -n 10 timeout 55 ./.venv/bin/python -BP \
+PYTHONPATH=$PWD PYTHON_JIT=1 PYTHONHASHSEED=0 nice -n 10 timeout 55 ./.venv/bin/python -BP \
   -m tools.dev.repro_entry_projection "$case_dir/DENSW.EXE" \
   "$case_dir"/*.kvikdos-launch.json 0x12d8 --boot-call 0x129a --boot-return \
   >"$log_dir/result.json" 2>"$log_dir/stderr.log" || rc=$?
@@ -74,12 +74,13 @@ printf '%s\n' "$rc" >"$log_dir/exit-status"
 printf 'Probe exit %s in %s\n' "$rc" "$log_dir"
 ```
 
-At GP147, exit 1 accompanied a typed refusal. Read
-`boot_call.return.census_summary.first_exhaustion` and the corresponding
-row of `boot_call.return.censuses`. Index 13 identified the second call.
-Exit 124 means the external timer expired. A timeout provides no semantic
-verdict. Use `--boot-child 0x138f` in place of `--boot-return` to isolate
-the first child. Its success leaves sibling and enclosing proofs open.
+At GP148 the probe exits 0 with `boot_call.status` `return_proved`. Its
+`boot_call.return.censuses` rows carry the shared request ledger: the
+sibling construction at 0x1398 and the whole-return derivation at 0x139b
+are the two largest. Exit 124 means the external timer expired. A timeout
+provides no semantic verdict. Use `--boot-child 0x138f` in place of
+`--boot-return` to isolate the first child. Its success leaves sibling and
+enclosing proofs open.
 
 **Close the loop.** Record the commit, exact commands, logs, exit codes,
 five evidence counts, required calls and argument classes, DOS outputs
@@ -87,6 +88,57 @@ and mutation results. Distinguish declared conditional runs from strict
 acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
+
+### GP148 Prove the nested startup return inside the worker's request, 1 January 2026
+
+44d11f637. The 3750 feasibility charge was never the blocker. Measured in
+the source lane with both 20000 limits raised in a throwaway worktree and
+reverted (gp148/measure1.json, diagnostic only): the standalone sessions of
+`--boot-return` need 27439 units for the sibling construction, 27887 and
+27882 for the record verifications, 30704 to authenticate both records and
+40454 for the whole-return derivation. No local saving fits 20000. Those
+sessions existed only because the probe opened one default ledger per
+top-level derivation; the declared-entry pipeline proves the same records
+inside one `declared_entry_dependency_traversal_scope_8616` request
+(128000 units, 50 s). Inside that request the sibling costs 11829 local
+units because the parent replay and the first record's verdict are
+recalled.
+
+Two defects were found in that request shape (gp148/records1-3.out):
+`boot_return_record_8616` for 0x129a is requested again for every later
+call site of the caller, each request proving the whole nested return
+(41995 units), and a request made from inside the callee's own effect
+closure is refused by the closure owner's cyclic guard only after the full
+proof (`dependency_unproven`); four such requests took one ledger to
+203170.
+
+Repairs, budgets unchanged. `boot_return_record_8616` asks the closure
+owner's cyclic guard before any proof and refuses at once when the callee
+is in flight. Inside one traversal an identical request (same project,
+source, caller artifact and boundary, call site and prior records, as a
+typed key) recalls its complete record while the return domain still
+authenticates under `_enrolled_verdict_current_8616`; a changed prior
+pool, a changed linked byte or a new traversal derives again. Consumers
+still authenticate a recalled record at their own row. The probe proves
+inside the production request scope, inherited unchanged when ambient.
+Tests: in-flight callee refuses without descent (idle control proves end to
+end), settles once per traversal (red with the recall disabled), new
+traversal and other prior derive, changed callee or caller byte withdraws;
+the probe ledger test is red without the scope.
+
+Installed probe: `return_proved`, exit 0, 32.0 s at load 2.9, 17 rows, no
+exhaustion, 92560 of 128000 shared units (gp148/installed_return.json).
+`--boot-child 0x138f`: `child_bound`, 15696. Source-lane focused selection
+643 passed plus the architecture contract red that master already carries
+(320 violations, none added). Installed selection 234 passed. Ruff and
+lint-iteration clean, scoped ty equal to master. No full gates.
+
+Strict DOS cell under load 5 to 8 with the partition full: `timed_out`
+at 120 s before the third function reported; 0x1110 still refuses
+`terminal_jump_selector_window_unproved` and 0x1226 still passes
+validation with output identical to GP147 (gp148f-dos). The declared cell
+was not rerun. Repeat both on a quiet host with free disk before claiming
+anything for the cell.
 
 ### GP147 Bound repeated startup service searches, 31 December 2026
 

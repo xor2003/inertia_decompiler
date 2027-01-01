@@ -12978,3 +12978,22 @@ GP147 reduces DENSW shared work to 21906/20000 through service
 component pruning. The 0x1398 feasibility charge is unchanged.
 Strict dispatch still reports terminal_jump_selector_window_unproved.
 See the GP147 plan entry for evidence and control outcomes.
+
+### GP148 Nested startup return proved inside the worker's request
+
+44d11f637. The 21906 of 20000 exhausted a ledger the worker never
+opens: the probe gave each top-level derivation a default 20000 ledger,
+while the declared-entry pipeline proves the same records inside one
+128000-unit request. `boot_return_record_8616` now refuses before any
+proof when the closure owner holds the callee in flight (that request
+was refused only after 41995 units), settles one complete record per
+traversal for identical inputs while its return domain authenticates,
+and the probe proves inside the production request scope. The installed
+GP141f `--boot-return` probe reports `return_proved` at 92560 of 128000
+shared units in 32 s; `--boot-child 0x138f` reports `child_bound`.
+Budgets are unchanged. Strict dispatch still refuses
+`terminal_jump_selector_window_unproved` for 0x1110. The GP148 strict
+cell timed out at 120 s under load 5 to 8 on a full partition before
+0x11a0 reported; 0x1226 still passes validation with unchanged output.
+The declared cell was not rerun. Repeat both on a quiet host with free
+disk. See the GP148 plan entry.

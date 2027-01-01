@@ -1,4 +1,4 @@
-# Inertia handoff, 31 December 2026
+# Inertia handoff, 1 January 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and report
 in Russian. This file is the short handoff; the per-change log of the December
@@ -8,6 +8,16 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP148 (44d11f637) proves the DENSW nested startup return inside the
+worker's request ledger: the installed `--boot-return` probe reports
+`return_proved` at 92560 of 128000 shared units in 32 s, and
+`--boot-child 0x138f` reports `child_bound`. Budgets are unchanged.
+Installed focused selection 234 passed; no full gates. The strict and
+declared DOS cells still need a quiet-host rerun: the GP148 strict cell
+timed out at 120 s under load 5 to 8 while `/home` was full, with 0x1226
+unchanged and 0x1110 still refusing. `/home` had 7 MB free at 01:55
+because `/home/xor/win11vm/w11run-ovl.qcow2` kept growing (4 GB free at
+02:00); check `df /home` before any cell or build.
 GP62–63 (a40012eb6, 4242bba6d) fixed the sampled E8 return-IP
 failures and DS-indexed immediate CMP reads. GP66 (ce1be3038) resolved the
 nine remaining sampled port reads using explicit verifier-only no-device
@@ -322,14 +332,18 @@ minute, red test, fix at the owning layer, green test, then the cell.
    and gp93/capture/declared-densw.json. The main path through all 14
    calls returns 255 in 7.72 s under the two additional read windows
    listed in the plan. The frozen input lacks these observations.
-   GP147 e2d1afd3b prunes noncyclic startup service calls. Reproduce
-   with tools.dev.repro_entry_projection on GP141f DENSW and its
-   launch receipt, 0x12d8 --boot-call 0x129a --boot-return. See
-   .cache/agent-tool-output/cov-1224/gp147/enclosing.json, index 13.
-   Prior replay costs 18156. Investigate overlapping feasibility work
-   (3750) at 0x1398, still 21906/20000. Native 349 passed. Declared
-   DOS matched 255/255 and 16/16 with three mutations detected. Both
-   suite exits were 1. Strict selector evidence is still missing.
+   GP148 44d11f637 proves 0x12d8 --boot-call 0x129a --boot-return inside
+   the worker's request ledger: installed `return_proved`, 92560 of
+   128000 in 32 s. The 3750 feasibility charge was never the blocker;
+   the per-session 20000 ledgers were a probe artifact, and the record
+   request repeated per caller call site and was refused only after its
+   full proof when cyclic. See the GP148 plan entry. Next: on a quiet
+   host with free disk rerun the strict cell (`.cache/gp148f-dos`) and
+   the declared cell (`.cache/gp148-dos`). Strict still refuses 0x1110
+   with terminal_jump_selector_window_unproved. The GP148 strict cell
+   timed out at 120 s before 0x11a0 reported (load 5 to 8); 0x1226 still
+   passes validation with output identical to GP147. Declared DOS last
+   matched at GP147 (255/255, 16/16, three mutations detected).
    GP144 GP141f --boot-call 0x129a --boot-child 0x138f with target
    0x12d8 now binds the first nested return. Trace 0x1398 using the
    actual prior record in prove_nested_boot_return_8616. Preserve live
@@ -458,7 +472,18 @@ minute, red test, fix at the owning layer, green test, then the cell.
   `INERTIA_DEBUG_PASS_TIMES=<file>` prints the restore recognizers' trees.
 - A compiled-lane change: apply the patch to `master`, let the `.pth` sync
   rebuild at `nice -n 20`, run the owner file from source and compiled, then
-  the focused selection, then the cell.
+  the focused selection, then the cell. The explicit form is
+  `nice -n 20 .venv/bin/python -m tools.dev.build_cython_module <dotted.module>`
+  (`real16_boot_return` took about a minute; the hotspot builder refuses
+  modules outside its cohort). A source-lane check runs from a clean worktree
+  with `PYTHONPATH=<worktree>:/home/xor/vextest INERTIA_VEX_BACKEND=python`.
+- One strict DOS cell (about one to two minutes; create the parent directory
+  first): `PYTHONPATH=/home/xor/vextest nice -n10 timeout 1500 .venv/bin/python
+  -BP -m tools.compiler_toolchain.compiler_coverage_suite --manifest
+  examples/compiler_coverage/second24.json --out-dir
+  /home/xor/vextest/.cache/<name>/dense_switch-msc51-small --case
+  dense_switch@msc51-small`; add `--real16-declared-input` for the declared
+  cell. `-P` drops the current directory, hence `PYTHONPATH`.
 - Pause a running pass before any edit: `kill -STOP` the
   `matrix_quiet_run.sh` process while it waits in its gate loop; `kill -CONT`
   after the commit, or restart it on the new tree.
@@ -476,5 +501,11 @@ All under `/home/xor/vextest/.cache/agent-tool-output/cov-1224/`.
   replays (`run-k7-*`, `run-k7c-*`). `store_*` and
   `run-storage_classes-msc51-small-img2`: the accepted `globals_statics` run
   and its mismatch control.
+- `gp148/`: the nested startup return (`gp148.patch`, `t1`–`t9` and
+  `focus_src*`/`focus_installed` test logs, `ty_*`, `arch_*`,
+  `installed_return.json`, `installed_child.json`, the raised-limit
+  diagnostics `measure1`, `records1`–`3` and `boot_records.py`, which are
+  never acceptance evidence). `.cache/gp148f-dos`: the strict cell that
+  timed out under load.
 
 See [known issues](reference/known-issues.md).
