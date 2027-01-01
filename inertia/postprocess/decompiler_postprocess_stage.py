@@ -245,6 +245,7 @@ from inertia.postprocess.optimization.rule_runtime import (
 )
 from inertia.postprocess.optimization.structured_braces import normalize_multi_statement_braces_8616
 from inertia.postprocess.optimization.trivial_copy import prune_adjacent_temporary_copy_assignments_8616
+from inertia.postprocess.pass_observation import PassGate8616, PassObservation8616
 from inertia.postprocess.pass_runtime import (
     CallArgumentAstEffect8616,
     DecompilerPostprocessPassSpec,
@@ -11869,6 +11870,21 @@ class _PostprocessPassRun8616:
     project_function_snapshot: StructuredAstValue = None
     optimization_before: StructuredAstValue = None
     step_changed: cython.bint = False
+    observation: PassObservation8616 | None = None
+
+    @cython.ccall
+    def _finish_step_8616(self, gate: PassGate8616, proceed: bool) -> bool:
+        """Keep the continuation result separate from mutation acceptance."""
+        if self.observation is not None:
+            self.observation.record(
+                self.trace_func_addr if isinstance(self.trace_func_addr, int) else None,
+                self.pass_name,
+                gate,
+                self.preflight.action,
+                self.transaction_state.accepted_mutation_count,
+                proceed,
+            )
+        return proceed
 
     @cython.ccall
     def _optimization_witness_8616(self) -> tuple[object, object]:
@@ -11933,6 +11949,8 @@ class _PostprocessPassRun8616:
         _restore_codegen_text_state_8616(self.codegen, self.text_snapshot)
         self.transaction_state.record_cycle_path(self.cycle_before)
         self.rollback_snapshots.invalidate(RollbackSnapshotInvalidation8616.RESTORE_CONSUMED)
+        if self.observation is not None:
+            self.observation.restored = True
 
 
     @cython.ccall
@@ -12093,6 +12111,8 @@ class _PostprocessPassRun8616:
         """Record a pass timeout; continue only for allow-listed passes."""
         self._restore_or_invalidate_on_error_8616()
         self.codegen._inertia_rewrite_failed = True
+        if self.observation is not None:
+            self.observation.timed_out = True
         self.codegen._inertia_rewrite_failure_pass = self.pass_name
         self.codegen._inertia_rewrite_failure_error = f"timeout: {ex}"
         timed_out = _boundary_list_8616(getattr(self.codegen, "_inertia_postprocess_timeout_passes", ()) or ())
@@ -12984,33 +13004,38 @@ class _PostprocessPassRun8616:
         if _repair_cfunc_statements_wrapper(self.codegen):
             self.rollback_snapshots.invalidate(RollbackSnapshotInvalidation8616.PREPASS_REPAIR)
             self.optimization_witnesses.invalidate()
+        timing_path = os.environ.get("INERTIA_DEBUG_PASS_TIMES")
+        self.observation = (
+            PassObservation8616(timing_path, self.transaction_state.accepted_mutation_count)
+            if timing_path else None
+        )
         # Sequential gates: the compiled bound-method-tuple loop miscompiled
         # under the Cython dataclass transform (the loop variable arrived as
         # bool), so each gate is an explicit call returning ``None`` to
         # continue — identical semantics without the fragile pattern.
         result = self._preflight_gate_8616()
         if result is not None:
-            return result
+            return self._finish_step_8616(PassGate8616.PREFLIGHT, result)
         result = self._snapshot_setup_8616()
         if result is not None:
-            return result
+            return self._finish_step_8616(PassGate8616.SNAPSHOT, result)
         result = self._execute_step_8616()
         if result is not None:
-            return result
+            return self._finish_step_8616(PassGate8616.EXECUTION, result)
         result = self._cycle_gate_8616()
         if result is not None:
-            return result
+            return self._finish_step_8616(PassGate8616.CYCLE, result)
         result = self._return_chain_gate_8616()
         if result is not None:
-            return result
+            return self._finish_step_8616(PassGate8616.RETURN_CHAIN, result)
         self._misreport_invalidate_8616()
         result = self._validation_gate_8616()
         if result is not None:
-            return result
+            return self._finish_step_8616(PassGate8616.VALIDATION, result)
         if self.step_changed:
             self.transaction_state.accept_change(self.pass_name)
             self.codegen._inertia_last_postprocess_pass = self.pass_name
-        return True
+        return self._finish_step_8616(PassGate8616.FINISHED, True)
 
 
 @cython.ccall

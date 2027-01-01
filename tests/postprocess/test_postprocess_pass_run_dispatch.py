@@ -8,21 +8,16 @@ def _make_run():
     from inertia.postprocess.decompiler_postprocess_stage import _PostprocessPassRun8616
 
     codegen = SimpleNamespace(cfunc=SimpleNamespace(functy=None))
-    accepted: list[str] = []
-    transaction_state = SimpleNamespace(
-        known_cycle_path=False,
-        accepted_changed=False,
-        last_changed_pass=None,
-        record_cycle_path=lambda value: None,
-        accept_change=accepted.append,
-    )
+    from inertia.postprocess.pass_transaction import PostprocessPassTransactionState8616
+
+    transaction_state = PostprocessPassTransactionState8616(None, False)
     return _PostprocessPassRun8616(
         project=object(),
         codegen=codegen,
         validation_enabled=False,
         per_pass_validation_enabled=False,
         pass_timeout_seconds=0,
-        timeout_continue_passes=False,
+        timeout_continue_passes=frozenset(),
         trace_func_addr=None,
         transaction_state=transaction_state,
         rollback_snapshots=SimpleNamespace(
@@ -56,3 +51,46 @@ def test_apply_step_bound_method_dispatch_survives_compiled_call() -> None:
     result = run.apply_step_8616("probe_pass", step)
     assert isinstance(result, bool)
     assert probe == ["called"]
+
+
+def test_pass_trace_distinguishes_changes_from_continuation(tmp_path, monkeypatch) -> None:
+    """A second successful pass must not inherit an earlier accepted change."""
+    import json
+
+    run = _make_run()
+    run.trace_func_addr = 0x1234
+    monkeypatch.setenv("INERTIA_DEBUG_PASS_TIMES", str(tmp_path / "timing"))
+    assert run.apply_step_8616("first", lambda: True)
+    assert run.apply_step_8616("second", lambda: False)
+    path = tmp_path / "timing.decisions.jsonl"
+    first, second = [json.loads(line) for line in path.read_text().splitlines()]
+    assert first["accepted_change"] is True
+    assert second == {
+        "function_addr": 0x1234,
+        "pass_name": "second",
+        "terminal_gate": "finished",
+        "preflight_action": "execute",
+        "accepted_change": False,
+        "continue_pipeline": True,
+        "restored": False,
+        "timed_out": False,
+    }
+
+
+def test_timeout_decision_is_distinct_from_accepted_change(tmp_path, monkeypatch) -> None:
+    """A pass that aborts the pipeline must leave its own terminal record."""
+    import json
+
+    from inertia.cli.runtime_support import AnalysisTimeout
+
+    def abort() -> bool:
+        raise AnalysisTimeout("test timeout")
+
+    run = _make_run()
+    monkeypatch.setenv("INERTIA_DEBUG_PASS_TIMES", str(tmp_path / "timing"))
+    assert not run.apply_step_8616("probe_pass", abort)
+    decision = json.loads((tmp_path / "timing.decisions.jsonl").read_text())
+    assert decision["terminal_gate"] == "execution"
+    assert decision["timed_out"] is True
+    assert decision["accepted_change"] is False
+    assert decision["continue_pipeline"] is False
