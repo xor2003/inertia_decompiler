@@ -89,6 +89,40 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP185 Locate native census resource stops, 1 January 2027
+
+3afe9695a. Invocation observations now retain the last phase entered,
+local work at its start and the interior call address where applicable.
+Only work or deadline refusals publish this evidence. Both first-stop
+summaries consume the same record. No changes to budgets or proofs.
+
+Five red tests, seven focused green in 3.93s, 240 native in 132.97s
+and seven installed in 5.72s. Scoped lint and ty still fail with
+unchanged diagnostics after normalizing line numbers (475 for ty).
+No broad gate claim. GP149 managed replay expired before 0x12b3
+at 112031 shared units. A second run reached 0x1226 → 0x12b3,
+then expired with 124717/128000 shared and 12686/20000 local.
+The last phase was callee_bytes for 0x12a2, starting at 12686.
+This locates the check but cannot by itself assign the elapsed time.
+
+DENSW msc51-small real DOS with declared input passed full_program
+conditionally, 255/255. Both generated bodies match GP184 with three
+scalar calls retained. Dispatch matched 16/16. Return, store and
+branch mutations failed behavior comparison (254, 2, 1). Strict
+decompilation still lacks call preservation and a terminal jump
+selector window. Both suite exits 1. No new unconditional cell.
+Evidence in .cache/agent-tool-output/cov-1224/gp185/ and
+.cache/gp185{,f}-dos/.
+
+Separate native sample stopped earlier, at feasibility_accounting
+(7931 before charging, 9566 after). Among the final 643 stacks,
+493 contained EntryDomainCallPreservation8616.preserved_registers_for.
+469 of those traversed validated_projection_for and 288 contained
+the scoped indirect projection. Do not attribute these counts to
+the unprofiled 12686 stop.
+
+16:50:03 to 17:09:43 CET, 19m40s wall including build and replay waits.
+
 ### GP184 Bind indirect views to exact raw facts, 1 January 2027
 
 Two source GP149 traces expired before 0x12b3. A native sample

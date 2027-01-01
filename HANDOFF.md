@@ -8,6 +8,16 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP185 (3afe9695a). Native resource diagnostics landed. GP149
+again.json reaches 0x12b3 and reports callee_bytes for 0x12a2 at
+12686 units. The deadline may precede its detection there.
+profile.json expired earlier in feasibility. Inspect frames.gz
+under .cache/agent-tool-output/cov-1224/gp185/. Next isolate repeated
+closure validation for the same entry record in feasibility scratch
+and callee consumption. Confirm a shared proof before considering
+reuse, including scope, mutable native bytes and callback controls.
+240 native tests passed. DENSW conditional only, strict still fails.
+
 GP184 (abe5cc514). Scoped indirect views now compare immutable
 source_facts including function refusals. Native 155 passed, six
 installed. GP149 still expires near 0x12b3. The exact 12686 stop

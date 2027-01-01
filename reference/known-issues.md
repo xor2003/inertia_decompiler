@@ -13276,3 +13276,13 @@ refusal tuple with unchanged block copies. The regression now refuses.
 Two interpreted traces and a native profile did not localize GP183's
 12686-unit stop. Record the active phase inside the native observer
 before another replay. See plan GP184 and gp184/edge.json.
+
+### GP185 DENSW census deadline at 0x12b3
+
+Native observations identify the last started phase. One GP149 run
+expired at callee_bytes for 0x12a2 with 3283 shared work units left.
+A separate sample expired at feasibility accounting, dominated by
+entry record validation through segment closure. The IR owner must
+show current scope and bytes for any reuse. Verify against the same
+managed request and strict DOS run. Conditional 255/255 and three
+detected mutations leave both strict GP184 refusals open.
