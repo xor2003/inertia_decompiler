@@ -89,6 +89,42 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP157 Share admitted loop edges within one discovery, 1 January 2027
+
+The comparison candidate, counted candidate and guarded scan each
+filtered all five edges in the regression. Build adjacency lazily for
+the first component, reuse incoming edges for guarded discovery, and
+discard the graph on return. Each candidate still pays for both walks.
+Guard-only scopes retain their original budgeted predecessor scan.
+Both variants (backedge admitted and excluded) went from three probes
+per edge to one. The separate cost control checks both walk charges.
+
+Use the GP148 command with --boot-child 0x138f. Compare base.json
+and candidate.json in .cache/agent-tool-output/cov-1224/gp157. Both
+exit 0 child_bound. All boot_call fields match after removing elapsed
+time and local/shared cost. Shared work 15078 to 14990. Counts in
+raw, normalized, classified, materialized, failure order are
+0x129a 669/669/669/669/0, 0x138f 929/929/929/929/0, and
+0x1446 94/94/94/94/0. High host load rules out timing claims.
+
+af6d44552. Scoped lint and ty clean. 20 focused, 151 native and
+20 installed tests passed. Full gates unrun. GP149 edge.json exited
+1 with a deadline after 0x129f. Through this point all ten census
+rows match gp156/native-retry.json apart from work and elapsed time.
+Shared work 75392 to 74920. The last row has 1927/1927/1927/1927/0.
+The run did not reach the GP156 source failure at 0x12b3.
+
+Fresh declared gp157-dos exited 1. At 0x1ff0 decompilation timed
+out, tail uncollected, merge gate hold. No conclusion about main's
+calls. The fresh 0x1f60 conditional C still takes one word by value
+and matches GP155 byte for byte. The GP148 input is for the startup
+probe only. Recompile the new dispatch body via repro_word_function_dos
+with the gp157-dos source and msc51-small, inputs 0 through 12,
+65533, 32768 and 65535. All 16 matched (check1/comparison.json).
+Only the retained GP155 full program ran controls (controls.log),
+255/255 with RET 254, STORE 2 and BRANCH 1 all behavior_failed.
+No promotion. Repeat the declared cell when load subsides.
+
 ### GP156 Reuse counted scalar branch proofs, 1 January 2027
 
 4e9a21e1b. The preflight and the exact walk seed the same register

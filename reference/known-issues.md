@@ -13051,3 +13051,8 @@ GP156 reduced counted branch work before 0x12b3 in the source probe.
 The local budget still exhausted at 0x129f. The two installed probes
 expired before this point. Keep the deadline separate from the source
 work refusal. Recheck GP149 on a quiet host before comparing native work.
+
+GP157 on a loaded host hit the managed deadline after 0x129f and
+the declared DENSW 0x1ff0 decompilation timeout. Tail validation
+reported uncollected and hold. Repeat GP149 and the declared cell
+on a quiet host. The 16 matching dispatch inputs only cover 0x1f60.

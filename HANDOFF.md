@@ -8,6 +8,13 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP157 (af6d44552) shares admitted edges. See gp157/base.json and
+candidate.json for 0x138f, 15078 to 14990 with identical facts.
+GP149 deadline after 0x129f. Fresh declared gp157-dos main timed
+out, dispatch matched 16/16. Retry on a quiet host. Next measure
+which frozen native block pairs recur across sibling censuses before
+considering reuse. Keep all work and deadline gates intact.
+
 GP156 (4e9a21e1b) reuses counted scalar branch proofs while exact
 loads agree. See gp156/source.json for GP149 index 13, still blocked.
 Both installed probes expired under load. Repeat on a quiet host and
