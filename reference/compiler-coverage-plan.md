@@ -89,6 +89,34 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP163 Prepare subsequent mandatory calls after a startup join, 1 January 2027
+
+Use GP148 with `0x14a6 --boot-call 0x12a2 --boot-return --boot-with-prefix`
+and repeat GP149 on the same strict DENSW image and launch receipt.
+After the first mandatory call on a branched entry, schedule another
+only when the indexed target has exact bounds and one native near RET.
+This filter orders work. Every record still needs the full return proof.
+A missing site or a body without a return stops speculation. Ordinary
+demand remains available. The negative fixture loops after HLT so an
+interrupt cannot resume into an unrelated RET through padding.
+
+With 2d8de8b61, the 0x12a2 probe prepares both 0x129a and 0x129f
+(previously only 0x129a). The parent remains unbound while crossing
+0x129f. Census 11 exceeds local work at 20001/20000, shared 89535,
+counts 3307/3307/3307/3306/1, no deadline. The installed GP149 run
+goes directly from 69534 shared into its only 0x12b3 census, hitting
+the deadline at 14425 local, 83959 shared, 1823/1823/1823/1822/1.
+Do not compare incomplete work totals as speed measurements.
+See `.cache/agent-tool-output/cov-1224/gp163/{proof,edge}.json`.
+
+Scoped lint and ty passed, 13 focused and 184 native tests passed.
+Fresh gp163-dos declared full program remains conditional (suite exit 1).
+Generated 1f60 and 1ff0 match GP161 byte for byte, including all three
+scalar dispatch calls. DOS original/rebuild 255/255, helper 16/16.
+RET, STORE and BRANCH mutations failed as expected at 254, 2 and 1.
+Fresh gp163f-dos strict exited 1 with terminal_jump_selector_window_unproved
+and call_preservation_unproved. No new strict acceptance.
+
 ### GP162 Isolate the second startup return with authenticated preceding calls, 1 January 2027
 
 For GP149 at 0x12b3, first isolate 0x129f with its actual 0x129a

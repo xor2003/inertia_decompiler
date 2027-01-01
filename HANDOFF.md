@@ -1,4 +1,4 @@
-# Inertia handoff, 1 January 2026
+# Inertia handoff, 1 January 2027
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and report
 in Russian. This file is the short handoff; the per-change log of the December
@@ -7,6 +7,13 @@ repairs is in [known issues](reference/known-issues.md) and in the
 `git show 65dd0a7fb:HANDOFF.md`.
 
 ## Tree state
+
+GP163 (2d8de8b61) extends GP162 to 0x14a6 --boot-call 0x12a2
+--boot-return --boot-with-prefix. Both prior calls are prepared.
+See gp163/proof.json for local exhaustion on 0x129f and edge.json
+for a distinct deadline at 0x12b3. Next isolate replay of 0x12d8
+and 0x1634 when consuming both records. Preserve service evidence
+and the local work cap. No exact single RET is available for 0x14a6.
 
 GP162 (1bfbb3588) adds --boot-with-prefix. Use the GP148 command
 with 0x1634 --boot-call 0x129f --boot-return --boot-with-prefix.

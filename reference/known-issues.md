@@ -13083,3 +13083,15 @@ GP162 isolates a successful 0x129f return with the preceding caller
 record and the existing traversal budget. This does not certify its
 subsequent use at 0x12a2 or 0x12b3. The loaded managed run expired
 at 0x16a1. Keep the GP161 source work refusal and this timeout separate.
+
+### GP163 DENSW replay after two startup returns, 1 January 2027
+
+The IR startup census now prepares 0x129a and 0x129f. Consumption
+still exhausts 20000 local units crossing 0x129f for 0x12a2.
+GP149 separately reached its deadline at 0x12b3. Isolate repeated
+service and native replay before attempting reuse. Keep all call
+and service bindings. Require both probes to complete within limits
+and rerun strict DOS. The gp163f-dos run still reports
+terminal_jump_selector_window_unproved and call_preservation_unproved.
+The declared DOS comparison and three negative controls in GP163
+do not establish unconditional equivalence.
