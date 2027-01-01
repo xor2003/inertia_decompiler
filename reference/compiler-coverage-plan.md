@@ -89,6 +89,50 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP159 Prepare a mandatory boot call after branches, 1 January 2027
+
+The GP149 DENSW entry branches before 0x129a. A linear search cannot
+see that both paths reaching 0x12b3 must pass this call. Reuse the
+existing dominance ordering and caller ancestry. When no linear first
+call exists, require unambiguous mandatory sites and request only the
+first. Never schedule optional calls on this basis. The ordinary
+invocation proof must still discharge them. A successful record is
+required before any consumer sees it. Preserve linear scheduling.
+
+In .cache/agent-tool-output/cov-1224/gp159, the red diamond test made
+zero requests. Preparing the entire mandatory sequence (branched.json)
+spent 20001 on a speculative 0x12a2 census, so the second control now
+requires a single demand. Include bypass, ambiguous address, optional
+arm, service, failed prior and linear controls.
+
+GP158 repeat.json versus single.json. The first 4760-unit refusal at
+0x12b3 disappears. The next 16 rows match exactly apart from elapsed
+time and cumulative cost. Visits to 0x12b3 drop from three to two.
+The same 0x129f crossing exhausts local work at index 12, 20003 local,
+104075 shared and 3049/3049/3049/3048/1. At 0x12ca the boundary is
+unproven, with shared exhaustion delayed to 0x12b7. Exit 1, no deadline.
+
+57c336c33. Installed edge.json matches all 18 single.json census rows
+apart from elapsed time. Scoped lint and ty clean, 10 focused tests,
+181 compiled boot tests and 10 installed tests passed. No full gates.
+Fresh declared gp159-dos passed full_program conditional, suite exit
+1. Both bodies match GP158 byte for byte. All three dispatch calls
+still pass one word by value. DOS 255/255, 16/16 dispatch results
+equal. RET 254, STORE 2 and BRANCH 1 all behavior_failed.
+
+Next investigate the earlier 0x12d8 transfer. The pre-change source
+leaf.log shows equal incoming registers, direction and memory, but no
+universal leaf. The 0x129f census in prefix.log has ten service
+consumptions. The service-free prefix continuation cannot certify it.
+The first 0x1634 full transfer is where the budget runs out, not the
+earlier repeated computation. Require current native binding, service
+and nested call evidence before any reuse.
+
+Strict gp159f-dos exited 1 decompile_failed. The retained refusal
+at 0x1110 is terminal_jump_selector_window_unproved. At 0x11a0
+call_preservation_unproved remains conditional_only. Both uncollected,
+whole-tail hold. No cell promotion.
+
 ### GP158 Allocate detached tuple slots only on change, 1 January 2027
 
 48bca5fbf. Evidence in .cache/agent-tool-output/cov-1224/gp158.

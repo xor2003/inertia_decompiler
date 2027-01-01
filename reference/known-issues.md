@@ -13062,3 +13062,8 @@ full-program match. Strict acceptance remains open. GP149 repeat.json
 reproduced index 13 local work exhaustion without deadline expiry
 and 128068 shared at 0x12ca. The tuple allocation change preserves
 the evidence budget and cannot by itself close this refusal.
+
+GP159 moves first GP149 exhaustion to index 12 at the same 0x129f
+crossing. Shared exhaustion moved to 0x12b7. Strict gp159f-dos still
+has the 0x1110 selector and 0x11a0 call preservation refusals.
+A matching input state at 0x12d8 cannot certify the nested services.

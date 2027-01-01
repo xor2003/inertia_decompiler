@@ -8,6 +8,13 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP159 (57c336c33) prepares the first mandatory boot call after
+branches. See gp159/edge.json. GP149 saves 4760 shared units but
+0x12b3 still exhausts local work at index 12 crossing 0x129f.
+Inspect repeated 0x12d8, not 0x1634, using leaf.log and prefix.log.
+Nested calls and ten services preclude ordinary leaf or service-free
+reuse. Fresh declared DENSW conditional, strict 0x1110 and 0x11a0 open.
+
 GP158 (48bca5fbf) removes temporary storage for unchanged tuples.
 Fresh declared gp158-dos completed conditionally with controls.
 GP149 repeat.json reached index 13 without deadline, 0x12b3 crossing
