@@ -89,6 +89,72 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP170 Discover the scoped DENSW return destination, 1 January 2027
+
+The GP163 invocation at 0x12a2 now discovers the jump from block
+0x162a at 0x1630 to 0x12a5. This is the actual near CALL successor.
+Compiled replay retained 69 fetched instruction spans. It grants
+no universal return, coverage or preservation. The independently
+authenticated call binding exists but the scoped callee boundary
+is still absent. Keep the native JMP pending until the invocation
+can consume a return proof without following it into the caller.
+
+Use tests/ir/test_invocation_indirect_target.py with -k
+'image_spill or native_table_singleton'. In order, the failing
+contracts and repairs were
+
+1. The discovery manifest labelled the entire load image as code.
+   POP wrote the saved IP bytes a5 01 at DS:0x106. Protect the
+   root caller and each fetched block before transfer. Before
+   sealing, check the accumulated write overlay against all fetched
+   bytes and the decoded destination, including later instructions.
+   Other chains retain the full image guard.
+2. A synthesized opaque JMP before REPNE SCASB supplied 0x14c8
+   as a false discovery. Follow a literal native split only with
+   the same original unrefused successor and no control row.
+3. Bind a single decoded repeat instruction and consume its entire
+   typed comparison effect before leaving the internal self-edge.
+   The first scan took nine iterations. Unknown operands refuse.
+4. The copy loop at 0x1588 needed more than one visit. Allow
+   invocation replay under the existing 64-step and census limits.
+   The walk passed 0x1572 with DX = 18. BX reached 0x9de and DI
+   reached 0x9ed before the last block. A zero-initialized wrapping
+   counter control still exceeds the bounded walk and refuses.
+
+9a94b09ab. Scoped lint and ty passed. 15 focused cases passed
+in source and installed modes. The compiled run passed 347 tests
+including declared-entry boundary and negative projection controls.
+Full project gates were not run. In .cache/agent-tool-output/cov-1224/gp170
+see before.log, first.log, compare.log, advance.log, loop.log and
+direct.log. Reproduce the compiled discovery with GP163's image
+and arguments, replacing -m tools.dev.repro_entry_projection with
+gp170/direct.py under the same PYTHONPATH. This observer rechecks
+the typed discovery from the parent at _descend exit. GP167's
+frontend-only probe must still refuse without the invocation.
+
+The compiled observer reached the full 0x12a2 caller census at
+19990 local and 87968 shared, 3482/3482/3482/3482/0 in direct.json
+(34.75 s including setup, no deadline). The installed standalone
+GP163 runs under load hit the deadline at 11 and 12 censuses in
+51.71 and 50.32 s respectively. Neither establishes acceptance.
+GP149 also hit the deadline at 0x12b3. Keep the original budgets.
+
+GP170 conditional full-program DOS comparison returned 255/255.
+The caller retained its three scalar dispatch calls byte for byte.
+The same original EXE produced one output difference from GP169
+in the helper, !(arg_4 <= 11) in place of arg_4 > 11 (1f60.diff).
+The cause of this rendering difference is unverified. The helper
+matched all 16 inputs in 23.07 s. RET, STORE and BRANCH changes
+returned 254, 2 and 1, all behavior_failed. Conditional suite exit
+1. See .cache/gp170-dos, controls.log and check1/comparison.json.
+
+Strict .cache/gp170f-dos exited 1, decompile_failed with
+terminal_jump_selector_window_unproved and call_preservation_unproved.
+No strict promotion. The next proof belongs at the scoped callee
+boundary and near-return continuation view. A destination equal to
+the caller's next PC is insufficient by itself. Recheck transport
+of the saved return word and preserve the actual SP on exit.
+
 ### GP169 Keep the return word across read-only scans, 1 January 2027
 
 a22623f85. A DS return spill survives decoded comparisons and

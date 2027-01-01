@@ -13145,3 +13145,17 @@ Read-only scans now preserve the spill in isolation. The frontend
 still lacks a caller-bound proof that the dynamic stack allocation
 and subsequent stores stay disjoint from the return word. Retain
 the refusal until the IR proves those ranges under the exact call.
+
+### GP170 Scoped return discovery still lacks a callee boundary
+
+The compiled discovery for DENSW reaches 0x1630 and recovers 0x12a5
+under the authenticated 0x12a2 invocation. GP170 direct.log records
+the binding and missing boundary. The frontend-only probe still
+refuses, as required. The scoped boundary owner must distinguish
+a proven return from a normal indirect successor before the raw
+pending jump can be consumed. Preserve the stack allocation.
+Two standalone GP163 and GP149 runs hit deadlines under load.
+The conditional DOS rebuild matched but strict GP170f failed
+selector and call preservation checks. The helper condition
+rendered as a negated comparison instead of the GP169 spelling.
+Check stability with the same revision and inputs on a quiet host.

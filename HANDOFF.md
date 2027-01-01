@@ -8,6 +8,16 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP170 (9a94b09ab) reaches the real 0x1630 JMP and discovers 0x12a5
+from the invocation at 0x12a2. See gp170/direct.log and the plan.
+GP163 still reports parent_unbound. Next distinguish this return
+from an ordinary within-function indirect edge at the scoped callee
+boundary. Require replay of the same parent, decoded near CALL and
+stored return word before scoped projection. Preserve the changed
+SP and the raw pending JMP. Do not follow the edge into the caller
+as callee code or register the conditional discovery universally.
+The fast GP167 probe has no invocation and must still refuse.
+
 GP169 (a22623f85) keeps direct DS spills through scans and register
 arithmetic. GP163 confirmed DS = ES = SS = 0x174, SP = 0x9ec before
 0x12a2 (gp169/direct.log). Use that invocation's proof only. Next
