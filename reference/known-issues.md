@@ -13260,3 +13260,11 @@ expired at 3116 local units. No evidence of a time gain. Measure
 native key reconstruction separately and preserve fresh source
 checks. Strict DENSW still requires both selector and preservation
 proofs. See plan GP182 and gp182/installededge.json.
+
+### GP183 Copied operands and remaining 0x12b3 deadline
+
+Changing a copied Capstone operand no longer reuses stale IR.
+The GP149 deadline still interrupted 0x12b3 at 12686 local units.
+Identify the active transfer and proof dependency on that path.
+No work exhaustion or unconditional acceptance. See plan GP183
+and gp183/edge.json.

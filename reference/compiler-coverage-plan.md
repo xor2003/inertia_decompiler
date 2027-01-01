@@ -89,6 +89,44 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP183 Bind materialized operands in the native key, 1 January 2027
+
+The GP149 binary at 0x12d8 --boot-call 0x129a --boot-return made
+46848 instruction key queries over 174 addresses in a source probe.
+Capstone copies operands when first accessed. Editing a copied immediate
+preserved the raw detail bytes and incorrectly reused a warm import.
+The regression observed one import where two were required.
+
+a66e31519. Snapshot both operand representations. Take the raw
+header through the end of op_str in one copy using the installed
+ctypes layout. Exclude the detail pointer, retain the full current
+detail bytes and each exact x86 operand payload in order. Reject
+foreign operands. Loader bytes, wrapper fields, graph, registry
+and producer checks remain live. Do not cache mutable row identity.
+Tests cover a changed immediate, raw opcode bytes, mnemonic, operand
+text, raw detail, a foreign operand and the existing authority cases.
+
+Scoped lint and ty passed on the changed module. Compiled selection
+133 passed, then 138 passed installed with all extra controls.
+On 90 real 0x12d8 rows, 20 alternating pairs of 80 passes over
+each set measured a median CPU cost per instruction of 3201 ns
+before and 2041 ns after. Median paired ratio 0.631, faster in 20/20
+pairs. No whole-worker timing claim. Isolated 0x12d8 return_proved
+in 9.53 s (exit 0). Final 0x139b row 1180 facts at all four stages
+and zero failures. Managed GP149 expired at 0x12b3 after 12686
+local units, 124717/128000 shared and no work exhaustion (exit 1).
+
+DENSW msc51-small conditional full_program passed 255/255 with the
+three scalar calls intact and both C files identical to GP182. All
+16 dispatch inputs agreed. RET 254, STORE 2 and BRANCH 1 each gave
+behavior_failed. Strict decompile_failed with call_preservation_unproved
+and terminal_jump_selector_window_unproved. Both CLI exits 1.
+No full gates or new acceptance credit. Evidence under
+.cache/agent-tool-output/cov-1224/gp183/ (red2, trace.log, bench.py,
+bench.log, installed, first.json, edge.json) and .cache/gp183{,f}-dos/.
+
+16:18:00 to 16:30:25 CET, 12m25s wall including build and replay waits.
+
 ### GP182 Recheck actual reads at terminal conditional branches, 1 January 2027
 
 The GP181 0x12d8 target spends 10271, 10865 and 11428 local units

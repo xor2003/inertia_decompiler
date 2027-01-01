@@ -8,6 +8,17 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP183 (a66e31519). The native key now binds copied x86 operands
+as well as raw detail, using 37% less CPU per key by paired median.
+Installed 138 passed. Managed GP149 reached 0x12b3 with 15969
+units remaining, deadline after 12686 local units as in GP181.
+Next locate the 12686 stop inside invocation feasibility or nested
+replay. Use the GP182 stage probe on 0x12b3 with all three prior
+records. Check whether the deadline interrupts a repeated proof
+rather than an ordinary instruction transfer. Measure before changing
+anything and retain worker limits. No new strict cell.
+Evidence .cache/agent-tool-output/cov-1224/gp183/ and .cache/gp183{,f}-dos/.
+
 GP182 (2be620d13). The GP149 ledger through 0x1630 settlement
 now costs 112031/128000. Six sites saved 732 units. No timing gain
 established. The 0x12b3 row expired after 3116 local units. Native
