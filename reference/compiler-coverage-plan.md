@@ -89,6 +89,36 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP202 Isolate independent call evidence before loop replay, 1 January 2027
+
+5fe54a6a2. Evidence .cache/agent-tool-output/cov-1224/gp202/. Use
+the GP200 case directory, log capture and declaration. Replace the
+arguments after the receipt with
+`0x11a0 --boot-call 0x12b3 --boot-independent-child 0x11c8`.
+The new mode checks the requested parent edge, imports the scoped
+native caller and uses the same universal-only collector as GP201.
+It supplies no pending invocation or assumed selector. A positive
+result is independent_record_proved only. Keep GP200 for the real
+loop prefix and GP199 for the enclosing return.
+
+Installed exit 1 in 2.83s wall (0.51s internal). source.json and
+installed.json agree except elapsed time. At 0x11c8 the decoded
+target is 0x1110. Counts 1/1/0/0/1. The entry record reports
+entry_domain_call_selector_window_unproved. Its binding reports
+selector_window_unproved. The target is below the highest possible
+CS base for an isolated fetch at the CALL. This independent proof
+cannot assume that the launch CS survives to the loop. Check
+_selector_window_outcome_8616 and the existing selector induction
+routes before considering a new contract.
+
+Three initial unit cases failed before implementation. Backward
+and forward calls, missing row, CLI mode and authenticated EXE
+covered. 50 source and 136 native tests passed, scoped lint and
+ty exit 0. No new semantic acceptance or DOS round trip claimed.
+The GP201 gates still apply.
+
+22:34:03 to 22:39:03 CET, 5m00s wall including build and replay waits.
+
 ### GP201 Authenticate a queried call on loop backedges, 1 January 2027
 
 185f3d09a. Evidence .cache/agent-tool-output/cov-1224/gp201/.

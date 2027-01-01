@@ -8,6 +8,16 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP202 (5fe54a6a2). Fastest DENSW check uses GP141f DENSW.EXE and its
+receipt with tools.dev.repro_entry_projection 0x11a0 --boot-call
+0x12b3 --boot-independent-child 0x11c8. Installed 2.83s wall. See
+gp202/installed.json for selector_window_unproved. This is the
+universal-only result, not proof of an impossible invocation.
+Next inspect _selector_window_outcome_8616 and existing scoped
+selector induction for a backward near CALL on a live backedge.
+Keep the independent negative, GP200 full child prefix, GP199
+enclosing return and separate strict/conditional DOS controls.
+
 GP201 (185f3d09a). GP200 command now reaches call_boundary_unproven
 at 0x11c8 in 39.49s, no deadline expiry. The BP-4 symptom came from
 clearing all registers at the queried call even on live backedges.

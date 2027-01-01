@@ -13433,3 +13433,12 @@ evidence stops at the queried call before the backedge. Installed
 DENSW refuses 0x11c8. Check the selected record for 0x1110 in
 prove_nested_boot_prefix_8616, preserving the typed cause before
 changing selector or return handling. The full strict gate is open.
+
+### GP202 Independent backward CALL lacks an authenticated selector window
+
+The independent child record at 0x11c8 normalizes the 0x1110 target
+but cannot bind it for every possible fetch selector. Do not promote
+the GP138 CS hypothesis or use the pending loop premise to prove
+itself. The existing selector scope and native call binding owners
+must authenticate any narrower selector set. Preserve the GP202
+refusal when only a decoded edge is available.
