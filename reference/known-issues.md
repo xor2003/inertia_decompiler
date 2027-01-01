@@ -13046,3 +13046,8 @@ GP155 supersedes the GP150 managed stopping location. The first local
 refusal now occurs during callee simulation at the 0x129f crossing.
 The GP155 installed trace rules out a deadline as the first cause.
 Both strict DENSW refusals remain open.
+
+GP156 reduced counted branch work before 0x12b3 in the source probe.
+The local budget still exhausted at 0x129f. The two installed probes
+expired before this point. Keep the deadline separate from the source
+work refusal. Recheck GP149 on a quiet host before comparing native work.

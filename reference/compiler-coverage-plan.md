@@ -89,6 +89,33 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP156 Reuse counted scalar branch proofs, 1 January 2027
+
+4e9a21e1b. The preflight and the exact walk seed the same register
+bits. Carry the proven successor and exit bits while each observed
+load still agrees with exact incoming memory. Counted members admit
+loads only before stores. Replay every scalar effect and bind every
+block. Recompute the remaining branches on a changed load or repeat,
+even when the first edge still agrees. Check the itinerary throughout.
+
+Two strings previously produced 18 duplicate branch evaluations.
+The positive and divergent-read controls passed with the existing
+code-write and resource refusals. Scoped lint and ty clean, 13 focused
+tests, 148 native tests and 13 installed tests passed. No full gates.
+Evidence in .cache/agent-tool-output/cov-1224/gp156. Fresh DOS runs
+using GP155 conditional C matched 255/255 and 16/16 dispatch inputs.
+RET, STORE and BRANCH failed behavior with 254, 2 and 1. This reran
+the retained C only. No new cell acceptance.
+
+GP149 managed DENSW source.json reached index 13 without a deadline.
+Through 0x16a1 shared work was 89343 versus GP155 installed 90372.
+0x12b3 still exhausted 20003/20000 crossing 0x129f with 3048 of
+3049 materialized, shared 109346. Both installed attempts under load
+(installed.json and native-retry.json) expired earlier. All exited 1.
+Compare the installed probe on a quiet host. The pre-change trace.log
+places the local failure inside preflight at 0x1690 in 0x1634.
+Inspect duplicated graph discovery in 0x12d8 before that crossing.
+
 ### GP155 Avoid rediscovering owned loop bodies, 1 January 2027
 
 bfc65b232. The ordinary loop independence check already rejects

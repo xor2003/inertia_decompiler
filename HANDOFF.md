@@ -8,6 +8,12 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP156 (4e9a21e1b) reuses counted scalar branch proofs while exact
+loads agree. See gp156/source.json for GP149 index 13, still blocked.
+Both installed probes expired under load. Repeat on a quiet host and
+measure repeated adjacency construction inside 0x12d8. DOS controls
+reused GP155 C. No new cell accepted.
+
 GP155 (bfc65b232) excludes already owned guard bodies. Rerun GP149.
 See gp155/installed.json at index 13, 0x12b3 crossing 0x129f. Local
 work exhausted at 20003 after 3048 materialized facts. Profile loop
