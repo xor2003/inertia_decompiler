@@ -89,6 +89,39 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP153 Skip loop discovery on proved forward scopes, 1 January 2027
+
+9806309fe. Collect non-increasing edges during predecessor construction.
+Every cycle needs such an edge inside the current scope. Only explicitly
+excluded edges and out-of-scope endpoints can be ignored. Self edges
+remain candidates. The diamond tests failed before and pass after.
+The isolated meet spy loads its source owner to avoid bypass by direct
+Cython calls. All six focused tests pass installed.
+
+Logs in .cache/agent-tool-output/cov-1224/gp153. Of 139 installed
+tests 138 passed. The count-one string copy still refuses with
+store_address_unproven, reproduced on 46153ed2c before installation.
+Scoped lint and ty retain the baseline findings (482 ty diagnostics).
+No full gates. The warm projection tradeoff from GP120 remains relevant.
+In long.log successive 0x223e publications grow from 840 to 1154
+to 1468 units. GP120 retains a private full inventory instead of
+publishing the warm clone directly. Preserve mutation isolation and
+measure raw fetches as well as charged work before changing this.
+
+GP152 projection repeated in installed.json. At 0x2371 local work fell
+from 19542 to 19492 and shared work from 95190 to 94956. At 0x2395
+the first refusal moved from 0x2237 to 0x2371. Work stopped at 20001
+local and 114957 shared. Counts 4141 raw, normalized and classified,
+4140 materialized, one failure. The remaining cost is unknown. Next
+0x23b9 exceeded shared work. Exit 1 without a deadline refusal.
+
+Fresh gp153-dos declared long_shift@bc31-small built identical EXE
+bytes. All five functions failed validation. Main reports
+call_stack_input_missing and budget_exceeded. Suite exit 1 before
+rebuilt DOS comparison. Retained GP150 DENSW DOS control matched
+255/255 and 16/16 inputs. Return, store and branch mutations failed
+at 254, 2 and 1. No new matrix credit or timing claim.
+
 ### GP152 Separate deadline and work failures in census reports, 1 January 2027
 
 Repeat the handoff LONGSHFT.EXE 0x223e projection. Inspect

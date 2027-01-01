@@ -8,6 +8,12 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP153 (9806309fe) skips loop discovery on proved forward scopes.
+GP152 projection now stops inside 0x2395 at 0x2371, 20001 local.
+See gp153/installed.json and the GP153 plan entry. The fresh Borland
+cell still fails validation. 138/139 installed tests passed. The
+count-one string copy fails on baseline too. Keep that control open.
+
 GP152 adds census_summary.first_deadline alongside first_exhaustion.
 LONGSHFT 0x223e now first exceeds local work at 0x2395 in gp152/after.json
 (index 9, instruction 0x2237 in 0x222b, 20028/20000). Compare the

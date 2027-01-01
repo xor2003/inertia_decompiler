@@ -13023,3 +13023,13 @@ Current declared entry first exceeds local work at 0x2395. The same
 input reached 0x23dd in GP83. GP151 improved the first failing site
 relative to its immediate predecessor. The source of the longer-term
 growth remains open. Compare gp152/after.json with gp83/installed.json.
+
+### GP153 Forward scopes and counted string copy
+
+The local LONGSHFT 0x2395 refusal now occurs at 0x2371. Retain both
+GP152 limits. In tests/ir/test_x86_16_declared_resize_boundary.py,
+test_counted_string_copy_transports_each_proven_store[1-514-770]
+reports store_address_unproven on 46153ed2c and 9806309fe. Compare the
+single iteration with counts zero and two in the IR comparison and
+counted loop transfer. Require exact BP, DI, CX and memory as asserted
+plus the existing rejection of writes into fetched code.
