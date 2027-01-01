@@ -1057,7 +1057,7 @@ def _edge_invocation_premise_8616(
         Real16CallChainLink8616,
         Real16EnclosedEntryLink8616,
         _retained_parent_census_surface_8616,
-        prove_real16_chained_invocation_domain_8616,
+        prove_fresh_real16_chained_invocation_domain_8616,
         prove_real16_enclosed_invocation_domain_8616,
     )
 
@@ -1077,7 +1077,7 @@ def _edge_invocation_premise_8616(
             callee_artifact=callee_artifact,
             callee_boundary=callee_boundary,
         )
-        premise = prove_real16_chained_invocation_domain_8616(
+        return prove_fresh_real16_chained_invocation_domain_8616(
             project,
             callee_coverage,
             callsite_addr,

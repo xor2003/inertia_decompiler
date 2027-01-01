@@ -686,3 +686,25 @@ def test_native_entry_cli_distinguishes_preparation_from_boot_replay(tmp_path, m
     argv[3] = hex(root + 5)
     assert probe.main() == 1
     assert json.loads(capsys.readouterr().out)["native_entry"]["status"] == probe.NativeEntryStatus.NO_INCOMING
+
+
+def test_managed_caller_cli_binds_nested_site(tmp_path, monkeypatch, capsys):
+    """A nested managed demand needs the decoded caller and preserves the launch root."""
+    import json
+    import sys
+
+    binary, receipt, root = _boot_launch(tmp_path, bytes.fromhex("e80100c3 e80100c3 c3"))
+    argv = ["repro", str(binary), str(receipt), hex(root + 8), "--boot-call", hex(root + 4),
+            "--boot-caller", hex(root + 4)]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as error:
+        probe.main()
+    assert error.value.code == 2
+    argv.append("--boot-managed")
+    assert probe.main() == 0
+    report = json.loads(capsys.readouterr().out)["boot_call"]
+    assert report["status"] == probe.BootCallStatus.PROVED
+    assert (report["root"], report["caller"]) == (root, root + 4)
+    argv[-2] = hex(root)
+    assert probe.main() == 1
+    assert json.loads(capsys.readouterr().out)["boot_call"]["status"] == probe.BootCallStatus.EDGE_MISMATCH

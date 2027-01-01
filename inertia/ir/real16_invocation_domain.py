@@ -13087,8 +13087,14 @@ def prove_real16_raw_boot_invocation_domain_8616(
         project, None, callsite_addr, boot, boot_recompute, (), records,
         services, Real16InvocationKind8616.RAW_BOOT_ENTRY_PATH, surface, derived,
     )
-    if admit_fresh and domain.failure is None and _retained_domain_kind_bound_8616(domain):
-        domain._complete_with_fresh_derivation_8616(derived)
+    if (admit_fresh and domain.failure is None and _retained_domain_kind_bound_8616(domain)
+            and domain._complete_with_fresh_derivation_8616(derived) and not services):
+        from .real16_boot_return import _returns_recheckable
+
+        # As in direct boot descent, only a live, recheckable prefix may
+        # supply the parent seed. Every child still authenticates its edge.
+        if _returns_recheckable(records):
+            _retain_accepted_chain_parent_replay_8616(domain, derived)
     return domain
 
 

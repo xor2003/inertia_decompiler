@@ -1320,3 +1320,21 @@ def test_repeated_guarded_calls_share_only_frame_independent_effects(monkeypatch
     assert dict(prefix.callsite_call_state)["bp"] == 252
     project.loader.memory.store(0x1098, b"\x00")
     assert not prefix.complete
+
+
+def test_managed_child_consumes_one_fresh_boot_parent(monkeypatch):
+    """Managed descent must spend one root census while preserving source withdrawal."""
+    from inertia.ir.real16_invocation_domain import observe_invocation_censuses_8616
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    project, boundary, _, boot = _prefix_world()
+    source = _install(monkeypatch, project, boundary, boot)
+    with declared_entry_dependency_traversal_scope_8616(), observe_invocation_censuses_8616() as rows:
+        child = owner._registered_invocation_premise_8616(
+            project, 0x1080, 0x1080, source, owner._PremiseResolution8616(),
+        )
+        assert child is not None and child.complete
+        assert sum(row.function_addr == HEAD and row.callsite_addr == CALLSITE and row.failure is None for row in rows) == 1
+        assert sum(row.function_addr == 0x1080 and row.callsite_addr == 0x1080 and row.failure is None for row in rows) == 1
+        project.loader.memory.store(PREFIX_CALLEE, b"\xf4")
+        assert not child.complete

@@ -70,7 +70,7 @@ def _consumed_interrupt_sites(scope: Real16InvocationDomain8616) -> set[int]:
     }
 
 
-def _returns_recheckable(records: tuple[EntryDomainCallPreservation8616, ...]) -> bool:
+def _returns_recheckable(records: tuple[object, ...]) -> bool:
     """Permit sharing only when native boundary checks cover every earlier return.
 
     Segment summaries and probe templates have their own live evidence.

@@ -579,11 +579,15 @@ def _parse_args() -> argparse.Namespace:
                            help="Collect only the independent child record. Does not prove entry or return.")
     boot_mode.add_argument("--boot-child", type=lambda value: int(value, 0), metavar="SITE",
                            help="Probe a nested near return in the boot callee with no prior sibling records.")
+    parser.add_argument("--boot-caller", type=lambda value: int(value, 0), metavar="HEAD",
+                        help="Request a managed call from this decoded caller instead of the launch entry.")
     parser.add_argument("--boot-child-prefix", action="store_true",
                         help="Stop at the nested CALL after proving its dominating siblings. Does not prove its return.")
     parser.add_argument("--boot-with-prefix", action="store_true",
                         help="Require the worker's preceding caller records in the same return or child proof.")
     args = parser.parse_args()
+    if args.boot_caller is not None and not args.boot_managed:
+        parser.error("--boot-caller requires --boot-managed")
     if args.boot_child_prefix and args.boot_child is None:
         parser.error("--boot-child-prefix requires --boot-child")
     if args.boot_with_prefix and not (args.boot_return or args.boot_child is not None):
@@ -630,13 +634,14 @@ def main() -> int:
         print(json.dumps({**context, "elapsed_s": perf_counter() - started, "native_entry": result}, sort_keys=True))
         return 0 if verdict is NativeEntryStatus.PREPARED else 1
     if args.boot_call is not None:
+        caller = boot.entry.linear() if args.boot_caller is None else args.boot_caller
         status, domain = boot_call(
-            project, boot.entry.linear(), args.boot_call, args.address,
+            project, caller, args.boot_call, args.address,
             independent_child=args.boot_independent_child, continuation=args.boot_continuation, child_site=args.boot_child, child_prefix=args.boot_child_prefix,
             prove_return=args.boot_return, managed=args.boot_managed, with_prefix=args.boot_with_prefix,
         )
         field = _boot_evidence_field(args)
-        result = {"status": status, "site": args.boot_call, "root": boot.entry.linear(), field: domain}
+        result = {"status": status, "site": args.boot_call, "root": boot.entry.linear(), "caller": caller, field: domain}
         print(json.dumps({**context, "elapsed_s": perf_counter() - started, "boot_call": result}, sort_keys=True))
         return int(status not in (BootCallStatus.INDEPENDENT_RECORD_PROVED, BootCallStatus.PROVED, BootCallStatus.CHILD_BOUND, BootCallStatus.RETURN_PROVED,
                                   BootCallStatus.CHILD_PREFIX_PROVED, BootCallStatus.CONTINUATION_PROVED))
