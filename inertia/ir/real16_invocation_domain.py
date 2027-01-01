@@ -318,6 +318,7 @@ if TYPE_CHECKING:
     from .declared_selector_invariant import DeclaredSegmentInvariant
     from .native_import_surface_cache import NativeCensusSourceBinding8616
     from .real16_boot_return import BootCallCensus8616
+    from .real16_comparison_loop8616 import ComparisonLoopReplay8616
     from .scoped_function_ir_view import ScopedFunctionCFGProjection8616
 
 
@@ -6698,6 +6699,48 @@ def _record_repeated_store_rows_8616(
             _record_first_failure_site_8616(ctx, artifact, block, instruction)
 
 
+@dataclasses.dataclass(slots=True)
+class _PreheaderGuard8616:
+    """A scope-local terminal choice for one fully bound, call-free preheader transfer."""
+
+    block: IRBlock
+    entry: _PathState8616
+    outgoing: _PathState8616 | None = None
+    successor: int | None = None
+    crossed_call: bool = False
+
+    @classmethod
+    def start(
+        cls, replay: ComparisonLoopReplay8616 | None, block: IRBlock, entry: _PathState8616,
+    ) -> _PreheaderGuard8616 | None:
+        """Replace the previous observation before executing a new exterior transfer."""
+        if replay is None:
+            return None
+        replay.preheader = cls(block, entry)
+        return replay.preheader
+
+    def observe(self, ctx: _PathCensusContext8616, state: FusedCallerPrefix8616, outgoing: _PathState8616) -> None:
+        """Consume the same known bits that executed every row of this block."""
+        if not self.block.instrs or len(self.block.successor_addrs) != 2:
+            return
+        terminal = self.block.instrs[-1]
+        if terminal.op != "CJMP":
+            return
+        ctx.work_units += len(self.block.successor_addrs)
+        self.successor = kb_owner_8616._cjmp_live_successor_8616(
+            terminal, self.block.successor_addrs, state.direction.registers, state.direction.tmps,
+        )
+        self.outgoing = outgoing
+
+    def enters(self, block: IRBlock, entry: _PathState8616, outgoing: _PathState8616, header: int) -> bool | None:
+        """Decline a different block or transfer, even with structurally equal states."""
+        if self.block is not block or self.entry is not entry or self.outgoing is not outgoing:
+            return None
+        if self.successor not in block.successor_addrs:
+            return None
+        return self.successor == header
+
+
 @cython.ccall
 def _simulate_path_block_8616(
     ctx: _PathCensusContext8616,
@@ -6707,6 +6750,7 @@ def _simulate_path_block_8616(
     *,
     stop_after: int | None,
     comparison_effects: list[RepeatedComparisonEffect8616] | None = None,
+    preheader: _PreheaderGuard8616 | None = None,
 ) -> _PathState8616 | Real16InvocationFailure8616:
     """Bind then simulate one block's ordered effects; return exit state."""
     fused: object
@@ -6720,8 +6764,13 @@ def _simulate_path_block_8616(
     if not isinstance(prefix, FusedCallerPrefix8616):
         assert prefix is not None
         return prefix
-    _resumed = _resume_path_block_8616(ctx, artifact, block, prefix, stop_after)
-    return _resumed
+    if preheader is None or prefix.next_index or stop_after is not None:
+        return _resume_path_block_8616(ctx, artifact, block, prefix, stop_after)
+    outgoing = _resume_path_block_8616(ctx, artifact, block, prefix, stop_after, preheader)
+    if isinstance(outgoing, _PathState8616) and not preheader.crossed_call:
+        preheader.observe(ctx, prefix, outgoing)
+        return _census_resource_failure_8616(ctx) or outgoing
+    return outgoing
 
 
 @cython.ccall
@@ -6754,10 +6803,19 @@ def _prepare_ordinary_path_block_8616(
     )
 
 
+def _meet_callsite_direction_8616(
+    ctx: _PathCensusContext8616, previous_visit: bool, direction: bool | None,
+) -> None:
+    """Retain a captured direction only when every previous visit agrees."""
+    if ctx.callsite_call_state is not None:
+        ctx.callsite_direction = direction if not previous_visit or ctx.callsite_direction == direction else None
+
+
 @cython.ccall
 def _resume_path_block_8616(
     ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
     state: FusedCallerPrefix8616, stop_after: object,
+    preheader: _PreheaderGuard8616 | None = None,
 ) -> _PathState8616 | Real16InvocationFailure8616:
     """Execute only the bound suffix, retaining the complete scalar prefix state."""
     failure: object
@@ -6771,6 +6829,8 @@ def _resume_path_block_8616(
             state.current_addr = instruction.addr
             state.instruction_entry = dict(state.registers)
             state.dirty = set()
+        if preheader is not None and instruction.op in ("CALL", "RET"):
+            preheader.crossed_call = True
         capture_terminal = (
             ctx.prefix_capture_requested and instruction.op == "CALL"
             and operator.eq(instruction.addr, ctx.callsite_addr) and operator.eq(index, len(block.instrs) - 1)
@@ -6794,11 +6854,8 @@ def _resume_path_block_8616(
                 artifact, block, index, instruction, direction_before_call,
                 state.tmps, state.dirty, state.instruction_entry, instruction.addr,
             )
-        if is_entry_call and ctx.callsite_call_state is not None:
-            if not previous_visit or ctx.callsite_direction == direction_before_call:
-                ctx.callsite_direction = direction_before_call
-            else:
-                ctx.callsite_direction = None
+        if is_entry_call:
+            _meet_callsite_direction_8616(ctx, previous_visit, direction_before_call)
         if (len(ctx.service_consumptions) > before_services
                 and _service_preserves_direction_8616(ctx.service_consumptions[-1])):
             state.direction.after_call(state.registers, direction_before_call)
@@ -7018,6 +7075,7 @@ def _simulate_scope_8616(
         service_loop = queried_service_loop_8616(ctx, blocks_by_addr, scope, head, stop_after, infeasible_edges, predecessor_map)
         replays = loop_replays_8616(ctx, blocks_by_addr, scope, head, stop_after, infeasible_edges, service_loop)
         loop_by_block = {member: replay for replay in replays for member in replay.region.members}
+    preheaders = {r.region.predecessor: r for r in replays if r.region.counted}
     scope_callsite = ctx.callsite_addr
     ctx.callsite_addr = callsite_addr
     try:
@@ -7058,8 +7116,9 @@ def _simulate_scope_8616(
                 entries[addr] = entry
                 block = blocks_by_addr[addr]
                 stop = stop_after if operator.eq(addr, ctx.stop_block_addr) else None
+                guard = _PreheaderGuard8616.start(preheaders.get(addr), block, entry)
                 exit_state = _simulate_path_block_8616(
-                    ctx, artifact, block, entry, stop_after=stop
+                    ctx, artifact, block, entry, stop_after=stop, preheader=guard,
                 )
                 if isinstance(exit_state, Real16InvocationFailure8616):
                     return exit_state

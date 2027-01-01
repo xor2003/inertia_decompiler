@@ -73,8 +73,8 @@ class _LoopGraph8616:
     adjacency: tuple[dict[int, list[int]], dict[int, list[int]]] | None = None
     edge_count: int = 0
 
-    def for_component(self) -> tuple[dict[int, list[int]], dict[int, list[int]]]:
-        """Charge construction once and both reachability walks for every candidate."""
+    def for_component(self, start: int) -> tuple[dict[int, list[int]], dict[int, list[int]], frozenset[int]]:
+        """Charge construction once, then each forward walk and the restricted reverse walk."""
         if self.adjacency is None:
             forward: dict[int, list[int]] = {a: [] for a in self.scope}
             reverse: dict[int, list[int]] = {a: [] for a in self.scope}
@@ -87,8 +87,21 @@ class _LoopGraph8616:
                         reverse[b].append(a)
             self.ctx.work_units += len(forward) + self.edge_count
             self.adjacency = (forward, reverse)
-        self.ctx.work_units += 2 * self.edge_count
-        return self.adjacency
+        forward, reverse = self.adjacency
+        self.ctx.work_units += self.edge_count
+        descendants = _reachable(start, forward)
+        # Every vertex on a return path from a descendant is reachable
+        # from start. Do not expand ancestors outside that closure.
+        members = {start}
+        todo = [start]
+        while todo:
+            incoming = reverse[todo.pop()]
+            self.ctx.work_units += len(incoming)
+            for predecessor in incoming:
+                if predecessor in descendants and predecessor not in members:
+                    members.add(predecessor)
+                    todo.append(predecessor)
+        return forward, reverse, frozenset(members)
 
 
 def comparison_loop_8616(
@@ -111,7 +124,7 @@ def counted_loop_8616(
     with a unique admitted entry and exit may use the fallback.
     """
     ctx, blocks, scope, excluded = graph.ctx, graph.blocks, graph.scope, graph.excluded
-    self_loop = None
+    self_edges: list[int] = []
     attempted = None
     for addr in sorted(scope):
         ctx.work_units += 1
@@ -121,20 +134,29 @@ def counted_loop_8616(
         branch_site = rows[-1].addr
         if branch_site is None:
             continue
-        if self_loop is None and addr in blocks[addr].successor_addrs and (addr, addr) not in excluded:
-            ctx.work_units += len(rows)
-            if any(row.op == "STORE" for row in rows):
-                self_loop = addr
+        if addr in blocks[addr].successor_addrs and (addr, addr) not in excluded:
+            self_edges.append(addr)
         encoding = ctx.machine_bytes.get(branch_site, b"")
         if attempted is None and len(encoding) == 2 and encoding[0] == 0xe2 and encoding[1] >= 0x80:
             attempted = addr
             region = _loop_component_8616(graph, head, stop, addr, counted=True)
             if region is not None:
                 return region
+    self_loop = _first_writable_self_edge_8616(graph, self_edges)
     if self_loop is None or self_loop == attempted:
         return None
     region = _loop_component_8616(graph, head, stop, self_loop, counted=True)
     return region if region is not None and len(region.members) == 1 else None
+
+
+def _first_writable_self_edge_8616(graph: _LoopGraph8616, candidates: Sequence[int]) -> int | None:
+    """Inspect fallback stores in the original order only after native LOOP admission misses."""
+    for addr in candidates:
+        rows = graph.blocks[addr].instrs
+        graph.ctx.work_units += len(rows)
+        if any(row.op == "STORE" for row in rows):
+            return addr
+    return None
 
 
 def _loop_component_8616(
@@ -142,8 +164,7 @@ def _loop_component_8616(
 ) -> ComparisonLoop8616 | None:
     """Derive a single-entry cyclic region from the already admitted machine graph."""
     ctx, blocks = graph.ctx, graph.blocks
-    forward, reverse = graph.for_component()
-    members = frozenset(_reachable(start, forward) & _reachable(start, reverse))
+    forward, reverse, members = graph.for_component(start)
     if head in members or (len(members) == 1 and start not in forward[start]):
         return None
     entering = {(p, a) for a in members for p in reverse[a] if p not in members}
@@ -545,6 +566,7 @@ class ComparisonLoopReplay8616:
 
     predecessor_entry: domain._PathState8616 | None = None
     enters_loop: bool = False
+    preheader: domain._PreheaderGuard8616 | None = None
 
     def update(
         self, ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, blocks: Mapping[int, IRBlock],
@@ -569,7 +591,10 @@ class ComparisonLoopReplay8616:
             return domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
         enters = False
         if candidate is not None and guard_entry is not None:
-            enters = _predecessor_enters_8616(ctx, artifact, blocks[self.region.predecessor], guard_entry, self.region.header)
+            block = blocks[self.region.predecessor]
+            observed = None if self.preheader is None else self.preheader.enters(block, guard_entry, incoming, self.region.header)
+            enters = (_predecessor_enters_8616(ctx, artifact, block, guard_entry, self.region.header)
+                      if observed is None else observed)
             if isinstance(enters, domain.Real16InvocationFailure8616):
                 return enters
         self.predecessor_entry, self.enters_loop = guard_entry, enters

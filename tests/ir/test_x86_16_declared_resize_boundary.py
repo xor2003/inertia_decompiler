@@ -940,3 +940,59 @@ def test_counted_private_copy_discards_incomplete_ledger(monkeypatch: pytest.Mon
     assert direct.complete and fallback.complete
     assert direct.callsite_call_state == fallback.callsite_call_state
     assert direct.callsite_memory == fallback.callsite_memory
+
+
+def test_counted_preheader_uses_the_completed_transfer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A bound JCXZ proof already owns the guard at the end of the ordinary transfer."""
+    from inertia.ir import real16_comparison_loop8616 as loops
+
+    replay = loops._predecessor_enters_8616
+    calls = []
+
+    def observe(ctx, artifact, block, entry, header):
+        calls.append(block.addr)
+        return replay(ctx, artifact, block, entry, header)
+
+    monkeypatch.setattr(loops, "_predecessor_enters_8616", observe)
+    point = _counted_copy_point(2)
+    assert point.complete and dict(point.callsite_call_state)["bp"] == 0x204
+    assert not calls
+
+
+def test_counted_loop_defers_the_writable_fallback_scan() -> None:
+    """Outer LOOP admission already visits the inner store when checking its members."""
+    from types import SimpleNamespace
+
+    from inertia.ir import real16_comparison_loop8616 as loops
+    from inertia.ir.core import IRBlock, IRInstr
+
+    ctx = SimpleNamespace(work_units=0, machine_bytes={1: b"\xaa", 2: b"\xe2\xfd"}, stop_block_addr=3)
+    blocks = {
+        0: IRBlock(0, (), successor_addrs=(1,)),
+        1: IRBlock(1, (IRInstr("STORE", None, (), addr=1), IRInstr("CJMP", None, (), addr=1)), successor_addrs=(1, 2)),
+        2: IRBlock(2, (IRInstr("CJMP", None, (), addr=2),), successor_addrs=(1, 3)),
+        3: IRBlock(3, ()),
+    }
+    graph = loops._LoopGraph8616(ctx, blocks, blocks.keys(), ())
+    loop = loops.counted_loop_8616(graph, 0, 3, ())
+    assert loop is not None and loop.members == {1, 2}
+    assert ctx.work_units == 3 + 4 + 2 * 5 + 4 + 3  # candidates, nodes, full passes, reverse edges, rows
+
+
+def test_preheader_rejects_replaced_inputs_and_unresolved_choices() -> None:
+    """Equality cannot authorize guard observations from a different transfer."""
+    from inertia.ir import real16_invocation_domain as owner
+    from inertia.ir.core import IRBlock
+    from inertia.ir.real16_path_memory8616 import PathMemory8616
+
+    block = IRBlock(1, (), successor_addrs=(2, 3))
+    entry = owner._PathState8616({}, PathMemory8616())
+    outgoing = owner._PathState8616({"cx": 1}, PathMemory8616())
+    guard = owner._PreheaderGuard8616(block, entry, outgoing, 2)
+    assert guard.enters(block, entry, outgoing, 2) is True
+    assert guard.enters(block, entry, outgoing, 3) is False
+    assert guard.enters(replace(block), entry, outgoing, 2) is None
+    assert guard.enters(block, replace(entry), outgoing, 2) is None
+    assert guard.enters(block, entry, replace(outgoing), 2) is None
+    guard.successor = None
+    assert guard.enters(block, entry, outgoing, 2) is None

@@ -215,8 +215,23 @@ def test_loop_graph_charges_both_walks_on_reuse() -> None:
     ctx = SimpleNamespace(work_units=0)
     graph = _LoopGraph8616(ctx, blocks, set(blocks), {(30, 20)})
     edges = sum(len(block.successor_addrs) for block in blocks.values())
-    forward, reverse = graph.for_component()
-    assert ctx.work_units == len(blocks) + 3 * edges
+    forward, reverse, members = graph.for_component(20)
+    assert members == {20}
+    assert ctx.work_units == len(blocks) + 2 * edges + 1
     assert forward[30] == [] and reverse[20] == [10]
-    graph.for_component()
-    assert ctx.work_units == len(blocks) + 5 * edges
+    graph.for_component(20)
+    assert ctx.work_units == len(blocks) + 3 * edges + 2
+
+
+def test_component_reverse_walk_stays_inside_forward_closure() -> None:
+    """An incoming path outside the cycle cannot lead back to a descendant."""
+    from types import SimpleNamespace
+
+    from inertia.ir.real16_comparison_loop8616 import _LoopGraph8616
+
+    blocks = {block.addr: block for block in _inner_branch_loop(1).blocks}
+    ctx = SimpleNamespace(work_units=0)
+    graph = _LoopGraph8616(ctx, blocks, set(blocks), ())
+    _, _, members = graph.for_component(20)
+    assert members == {20, 30}
+    assert ctx.work_units == len(blocks) + 2 * 5 + 3  # inspect 10->20, 30->20 and 20->30

@@ -61,7 +61,9 @@ def test_scope_filter_is_explicit_and_meets_memory(
     seed = scope_owner._PathState8616({}, PathMemory8616())
 
     def block_exit(ctx: object, artifact: object, block: IRBlock,
-                   entry: scope_owner._PathState8616, *, stop_after: int | None) -> scope_owner._PathState8616:
+                   entry: scope_owner._PathState8616, *, stop_after: int | None,
+                   preheader: scope_owner._PreheaderGuard8616 | None = None) -> scope_owner._PathState8616:
+        assert preheader is None
         state = scope_owner._PathState8616(dict(entry.registers), entry.memory.copy())
         if block.addr in (head, other):
             value = 0x80 if block.addr == head else 0x40
