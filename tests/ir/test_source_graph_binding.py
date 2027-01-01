@@ -1048,3 +1048,34 @@ def test_undeclared_enum_member_cannot_alias_canonical_graph() -> None:
     for encode in (canonical_source_graph_8616, capture_immutable_source_graph_facts_8616):
         with pytest.raises(SourceGraphSerializationError8616, match=r"IRValue\.space"):
             encode(0x100, blocks)
+
+
+def test_one_intern_lookup_per_distinct_identity() -> None:
+    """A shared child is visited once and an equal clone retains its first ID."""
+    source = _load_source_graph_binding_source_lane()
+
+    class CountingIndex(dict):
+        probes = 0
+
+        def get(self, key, default=None):
+            self.probes += 1
+            return super().get(key, default)
+
+        def __setitem__(self, key, value):
+            self.probes += 1
+            return super().__setitem__(key, value)
+
+        def setdefault(self, key, default=None):
+            self.probes += 1
+            return super().setdefault(key, default)
+
+    encoder = source._SourceGraphEncoder8616()
+    index = CountingIndex()
+    encoder._interned = index
+    leaf = IRValue(MemSpace.CONST, const=1, size=2)
+    parent = replace(leaf, index=leaf)
+    clone = replace(leaf)
+    other = replace(leaf, const=2)
+    encoder.prepare((parent, leaf, clone, other, parent))
+    assert [encoder._value(node) for node in (leaf, parent, clone, other)] == [0, 1, 0, 2]
+    assert index.probes == 4

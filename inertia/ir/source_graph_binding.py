@@ -278,17 +278,19 @@ class _SourceGraphEncoder8616:
     def prepare(self, roots: Reversible[object]) -> None:
         """Encode children before parents without consuming Python stack depth."""
         node: object
-        pending = cython.declare(list, [(node, False) for node in builtins.iter(reversed(roots))])
+        pending = cython.declare(list, list(reversed(roots)))
         active = cython.declare(set, set())
-        ready = cython.declare(object)
+        # One private marker separates postorder visits from raw inputs.
+        ready = object()
         while pending:
-            node, ready = pending.pop()
+            node = pending.pop()
+            if node is ready:
+                node = pending.pop()
+                active.remove(id(node))
+                self._encode_node(node)
+                continue
             identity = id(node)
             if identity in self._identity:
-                continue
-            if ready:
-                active.remove(identity)
-                self._encode_node(node)
                 continue
             if identity in active:
                 raise SourceGraphSerializationError8616(
@@ -299,10 +301,11 @@ class _SourceGraphEncoder8616:
                 self._encode_node(node)
                 continue
             active.add(identity)
-            pending.append((node, True))
+            pending.append(node)
+            pending.append(ready)
             for child in reversed(children):
                 if child is not None:
-                    pending.append((child, False))
+                    pending.append(child)
 
     @cython.ccall
     def _encode_node(self, node: object) -> cython.longlong:
@@ -446,10 +449,10 @@ class _SourceGraphEncoder8616:
         """Publish one fully validated shallow record and its pinned identity."""
         node_id: object
         key = _record_key_8616(record, self._field_orders)
-        node_id = self._interned.get(key)
-        if node_id is None:
-            node_id = len(self._record_keys)
-            self._interned[key] = node_id
+        # Existing record IDs are strictly below the next append position.
+        next_id = len(self._record_keys)
+        node_id = self._interned.setdefault(key, next_id)
+        if node_id == next_id:
             if self._retain_records:
                 if type(record) is tuple:
                     names, raw_values = record
