@@ -8,6 +8,16 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP190 (60da224a6). Register-only branch deferral saves another 995
+shared units on the isolated 0x129f control. 337 native passed. GP149
+expired before 0x12b3 twice. Conditional DOS passed on retry, strict
+still fails. New reproducible discrepancy in GP190 body.diff between
+two partial dispatch bodies and the successful conditional run.
+Check typed pass receipts and stage budgets for 0x1f60 before another
+full cell. Use .cache/gp190{,r,q}-dos/ and
+.cache/agent-tool-output/cov-1224/gp190/. Keep GP188/189 work and
+deadline failures visible. No rendered C recovery.
+
 GP189 (b2821dabf). Service-loop terminal guard saves 1525 units on
 the 0x129f control. Native 333 passed. GP149 0x12b3 expired three
 times on 0x12a2. Inspect .cache/agent-tool-output/cov-1224/gp189/

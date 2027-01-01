@@ -13319,3 +13319,13 @@ shared work to 63610. GP149 0x12b3 remains deadline-limited with the
 last observed phase callee_bytes for 0x12a2. No later budget site
 confirmed. Strict DENSW still reports call_preservation_unproved and
 terminal_jump_selector_window_unproved. Keep full replay as the gate.
+
+### GP190 DENSW conditional dispatch output differs across attempts
+
+Two GP190 conditional timeouts emitted a negated unsigned comparison
+in 0x1f60. A later full conditional pass emitted its direct inverse
+form as in GP189. Both variants matched all 16 DOS inputs. The reported
+function times were 90.7, 60.8 and 36.1 seconds respectively. Load is a
+correlation only. Compare typed transformation decisions under identical
+inputs to establish the owner. Do not repair rendered text. Strict DOS
+still reports call_preservation_unproved and terminal_jump_selector_window_unproved.

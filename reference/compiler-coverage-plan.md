@@ -89,6 +89,37 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP190 Defer one intermediate service-loop transfer, 1 January 2027
+
+60da224a6. GP189 trace2.log contains repeated 54-row register-only
+branches before a reset or a store. Record eligible blocks in the
+existing service-body scan. After scalar execution proves an edge,
+retain at most one pending bit transfer. Discard it only on a proved
+reset or exit. Before propagating bits require a replay selecting the
+same successor. Unknown and conflicting predecessors fail closed.
+No deferred LOAD, STORE or CALL. Keep the actual scalar writes.
+
+The five-handle control with a conditional indexed write dropped from
+3191 to 2992 local units, 297 raw, normalized, classified and materialized
+facts, no failures. Scoped lint and ty clean. 59 focused in 10.91s, 337
+native in 363.58s and nine installed in 17.98s. No broad gate claim.
+Single installed worker 0x129f proved in 32.14s, retaining 1927 facts
+and reducing 63610 shared to 62615. Managed GP149 0x12b3 attempts hit
+the deadline before that row at 89347 and 108704 shared. No speed claim.
+
+DENSW msc51-small initial conditional, strict and second conditional
+runs timed out. Both partial dispatch bodies matched each other and
+differed from GP189 in one equivalent negated comparison. Partial
+dispatch matched 16/16 under DOS. Under lower load with unchanged
+budgets the conditional full_program matched 255/255 and both bodies
+matched GP189 including three scalar calls. Dispatch 16/16. Return,
+store and branch mutations produced 254, 2 and 1, all behavior_failed.
+Strict retry decompile_failed. All suite exits 1. No new accepted cell.
+Evidence .cache/agent-tool-output/cov-1224/gp190/ including body.diff,
+partial/ and check1/, plus .cache/gp190{,f,r,q,rf}-dos/.
+
+18:30:42 to 19:06:10 CET, 35m28s wall including build and replay waits.
+
 ### GP189 Consume terminal service-loop branch observations, 1 January 2027
 
 b2821dabf. The isolated GP149 control repeated a 61-row known-bits
