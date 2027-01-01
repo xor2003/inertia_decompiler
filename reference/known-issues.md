@@ -13405,3 +13405,13 @@ candidate at 0x139b is unreachable for this entry state. Inspect
 the guarded continuation and stack effect in IR before admitting a
 return. Keep the negative guard and mutation controls, the GP149
 managed proof and independent strict and conditional DOS checks.
+
+### GP199 Guarded child return consumed, branch call remains unproved
+
+The prefixed DENSW probe reaches 0x11c8 after the guarded register
+return. The first semantic refusal is call_boundary_unproven in
+0x11bf. The later conditional call search revisits earlier calls.
+Identify which prefix evidence reaches the branch-local callee
+before attempting reuse. Keep the unknown-memory, underflow, high
+limit, incorrect register and live mutation controls. Closure needs
+the enclosing return and separate strict and conditional checks.

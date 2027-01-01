@@ -8,6 +8,17 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP199 (1c198542f). Guarded indirect return at 0x11a6 now consumed.
+Run tools.dev.repro_entry_projection with GP141f DENSW.EXE, receipt,
+0x11a0 --boot-call 0x12b3 --boot-return --boot-with-prefix. In
+gp199/pre.json inspect row 20 before the later shared exhaustion.
+First refusal is 0x11c8 to 0x1110 in block 0x11bf on the path to
+0x1225. See GP138 and GP139. Check _conditional_call_proofs in
+real16_boot_return.py and the caller prefix needed for switch
+closure. Preserve the verified helper record when proving a call
+on a branch. Do not assume every branch calls it. 239 native tests
+passed. DENSW conditional and controls passed, strict still open.
+
 GP198 (9f4311e65). GP197 work exhaustion resolved. GP196 prefixed
 probe now refuses callsite_unreachable, 107648/128000, index 15.
 Use gp198/with-prefix.json and near.json. 0x11a6 to 0x146e matches

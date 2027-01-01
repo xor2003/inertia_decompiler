@@ -89,6 +89,49 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP199 Guard nested register returns on the launch path, 1 January 2027
+
+1c198542f. Evidence .cache/agent-tool-output/cov-1224/gp199/. GP198
+targeted RET 0x139b even though the scoped native boundary already
+proved a register continuation at 0x147d. seed.log gives AX 4,
+SS:SP 0174:09d0 and the saved 00a9 offset (CS 0110). The template
+proves segment preservation only. Rebuild its authenticated entry
+from the raw caller, require a unique live route through the guards
+and consume native row effects. Keep resource failure precedence.
+An unreachable helper exit no longer falls back to the full scope.
+A missing guard proof leaves the boot path unproven.
+
+Focused pytest tests/ir/test_raw_boot_call_prefix.py -k guarded_register
+on the old installation failed the valid case. Intermediate controls
+exposed false positives on subtraction underflow and an unauthenticated
+limit. The final five cases also check a high limit, a different jump
+register and live byte mutation. 225 source tests plus 14 helper tests
+passed. Native 239 passed in 39.73s. Installed five passed in 10.61s.
+architecture-check-fast passed. lint-iteration exit 2 on existing
+findings, scoped ty exit 1, 475 unchanged diagnostics. No broad gate.
+
+GP196 prefixed command on verified native build (pre.json) exit 1,
+54.00s. Rows 14 to 19 prove three visits to 0x11a6 and the helper
+head. Counts 58/58/58/58/0 and 21/21/21/21/0 respectively. At row
+20 the 0x1225 return census refuses call_boundary_unproven at
+0x11c8 in block 0x11bf, 534/534/534/533/1 at 113817 shared. The
+conditional fallback revisits 0x129a and runs out of shared work at
+0x1398, 129161/128000, with deadline expired at probe exit.
+
+.cache/gp199-dos conditional full_program 255/255 in 157.85s. Both
+generated functions byte-identical to GP198 with three scalar calls.
+dispatch 16/16 matched in 8.52s. Return 254, store 2 and branch 1
+all behavior_failed. .cache/gp199f-dos strict decompile_failed in
+72.43s with call_preservation_unproved and
+terminal_jump_selector_window_unproved. Both suite commands exit 1.
+No new accepted case or claim of faster elapsed time.
+
+Installed master with-prefix.json exit 1 in 51.10s confirms identical
+counts through row 20. The fallback reached 0x129a with the deadline
+expired at probe exit. Use the first refusal for reproduction.
+
+21:46:14 to 22:07:51 CET, 21m37s wall including build and replay waits.
+
 ### GP198 Transfer single-use terminal selections, 1 January 2027
 
 9f4311e65. Evidence .cache/agent-tool-output/cov-1224/gp198/. The
