@@ -13234,3 +13234,12 @@ would cost more than simulation. GP149 expired after 0x1630 before
 recording the 0x12b3 row. Isolate the crossing with all prior evidence
 and replay the unchanged worker. No measured work exhaustion or new
 strict acceptance. See plan GP179 and gp179/edge.json.
+
+### GP180 Deadline before the 0x12b3 crossing
+
+The new isolated return work_checkpoints show the deadline already
+expired at prefix completion in two runs. All three previous CALLs
+were bound. Shared work was unchanged from prefix to finish. Investigate
+earlier nested descent and return validation before attributing any
+failure to the final CALL. Require the unchanged single-ledger GP149
+probe and strict DENSW. See plan GP180 and gp180/master.json.

@@ -89,6 +89,43 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP180 Observe the cost before a startup CALL, 1 January 2027
+
+e644fca44. Run the GP149 input with 0x11a0 --boot-call 0x12b3
+--boot-return --boot-with-prefix. Previously parent_unbound after
+53.92 s listed 0x129a, 0x129f and 0x12a2 but the last row at 0x1630
+only showed 104715 shared units. No row named the expired phase.
+A split-scope experiment rechecked dependencies and reached 0x129f
+without its required record after only 0x129a completed. Do not
+count that as the cost of a prepared 0x12b3 crossing.
+
+Read return.work_checkpoints in boot_call. Each attempted stage
+reports cumulative elapsed seconds, shared units, limit, signed
+remaining units and deadline state on the same traversal. Start
+includes inherited charges. Prefix includes the native caller import
+and preparation of previous calls. Parent includes descent and
+authentication of this CALL. Finish includes any return or child
+proof. An unattempted intermediate stage has no checkpoint.
+The verdict is independent of these observations. Two tests failed
+before the change. Scoped lint and ty passed, all 40 tool tests passed.
+
+The new probe returned parent_unbound after 77.02 s, exit 1. Prefix
+already expired at 76.08 s with 112375 of 128000 consumed. Parent and
+finish both retained 15625. The 7660 units after the final census
+are visible. No evidence yet of the work needed at 0x12b3.
+On master 40 passed, same input returned parent_unbound in 61.51 s
+with identical totals, prefix already expired at 61.02 s. Last
+0x1630 row has 1580 facts at each stage and zero fact failures.
+A separate source timing run stopped earlier while binding 0x12a2.
+It spent 7.12 s descending at 0x129f and 9.46 s at 0x12a2.
+These timings are diagnostic and host-dependent. Tool-only change,
+no new DOS result, full gate or acceptance credit. The GP179 DOS
+comparisons remain the most recent. Evidence under
+.cache/agent-tool-output/cov-1224/gp180/ (isol.json, after.json,
+master.json, timed.log, red2, green, installed).
+
+15:28:00 to 15:37:45 CET, 9m45s wall including test and replay waits.
+
 ### GP179 Compare the canonical node table without rebuilding wrappers, 1 January 2027
 
 The 0x129a automatic capture experiment declined on structural cost:

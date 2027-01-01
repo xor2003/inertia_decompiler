@@ -8,6 +8,17 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP180 (e644fca44). On GP149 DENSW use 0x11a0 --boot-call 0x12b3
+--boot-return --boot-with-prefix. Inspect boot_call.return.work_checkpoints.
+Two runs expired during prefix preparation with 112375 of 128000
+spent. The last 0x1630 census reported 104715. The remaining 15625
+were untouched after preparation. No evidence of exhaustion at 0x12b3.
+Next isolate 0x1634 --boot-call 0x129f --boot-return --boot-with-prefix,
+then the 0x14a6 target at 0x12a2. Measure redundant graph checks in
+the same native caller descent. Preserve caller mutation detection
+and nested proof checks. Keep the single request and existing limits.
+Logs .cache/agent-tool-output/cov-1224/gp180/{master.json,timed.log}.
+
 GP179 (762f09eea). Automatic capture at 0x129a costs at least 973
 for only 962 simulation units, so leave it off. Direct native graph
 capture and two comparisons on the real DENSW startup graph cost
