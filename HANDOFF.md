@@ -8,6 +8,18 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP184 (abe5cc514). Scoped indirect views now compare immutable
+source_facts including function refusals. Native 155 passed, six
+installed. GP149 still expires near 0x12b3. The exact 12686 stop
+remains unknown. Avoid repeating source-only timed probes which
+expire before the target. Next add typed phase evidence to the
+existing InvocationCensusObservation8616 for resource failures
+inside the native worker, including the active callsite if present.
+Test the deadline and work controls, keep the original limits and
+replay GP149. See .cache/agent-tool-output/cov-1224/gp184/
+and .cache/gp184{,f}-dos/. GP176, GP179 and GP184 frames and pc
+are gzip-compressed. Strict DENSW remains unproved.
+
 GP183 (a66e31519). The native key now binds copied x86 operands
 as well as raw detail, using 37% less CPU per key by paired median.
 Installed 138 passed. Managed GP149 reached 0x12b3 with 15969

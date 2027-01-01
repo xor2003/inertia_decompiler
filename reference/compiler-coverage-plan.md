@@ -89,6 +89,44 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP184 Bind indirect views to exact raw facts, 1 January 2027
+
+Two source GP149 traces expired before 0x12b3. A native sample
+reached that site but expired after 3116 local units. In its last
+2200 stacks the first retained frame came from source_graph_binding
+1494 times. Of these, 868 included canonical source serialization
+for entry-jump digest checks. These observations do not determine
+the operation at the GP183 12686-unit stop.
+
+abe5cc514. A fresh indirect view accepted an effective source after
+a mirrored function refusal changed while its block copy stayed put.
+Bind source_facts in place of the internal source_digest field.
+Compare all canonical graph keys and separately compare the ordered
+function refusals before and after projection callbacks. Keep native
+bundle rebinding, selector proof replay and external entry-jump
+digest contracts. The changed-refusal regression failed first.
+Scoped lint and ty passed. Six source and six installed checks passed.
+A disk-full interruption left the first native log empty. Rerunning
+the native selection passed 155 tests. GP176, GP179 and GP184 frames
+and pc logs are now gzip archives in their original directories.
+
+On a six-block native indirect fixture with 1537 nodes, 20 alternating
+pairs of 80 comparisons each gave a median paired CPU ratio of 0.5974
+for the direct graph and refusal check versus the canonical digest
+check. It was faster in 20/20 pairs. No worker speedup inferred.
+Installed GP149 expired at 112031 shared units before 0x12b3, exit 1.
+Last row 0x1630, 1580 facts at all four stages with zero failures.
+DENSW msc51-small conditional full_program passed 255/255 with
+three scalar calls and byte-identical C to GP183. All 16 dispatch
+inputs matched. RET 254, STORE 2 and BRANCH 1 gave behavior_failed.
+Strict decompile_failed with terminal_jump_selector_window_unproved
+and call_preservation_unproved. Both CLI exits 1. No full gates or
+new credit. See .cache/agent-tool-output/cov-1224/gp184/ (red, green,
+native2, installed, measure.log, frames.gz, edge.json) and
+.cache/gp184{,f}-dos/.
+
+16:30:45 to 16:49:44 CET, 18m59s wall including build and replay waits.
+
 ### GP183 Bind materialized operands in the native key, 1 January 2027
 
 The GP149 binary at 0x12d8 --boot-call 0x129a --boot-return made

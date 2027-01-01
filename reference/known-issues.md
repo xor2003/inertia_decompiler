@@ -13268,3 +13268,11 @@ The GP149 deadline still interrupted 0x12b3 at 12686 local units.
 Identify the active transfer and proof dependency on that path.
 No work exhaustion or unconditional acceptance. See plan GP183
 and gp183/edge.json.
+
+### GP184 Indirect graph refusal evidence
+
+The old effective-source check accepted a change to the function
+refusal tuple with unchanged block copies. The regression now refuses.
+Two interpreted traces and a native profile did not localize GP183's
+12686-unit stop. Record the active phase inside the native observer
+before another replay. See plan GP184 and gp184/edge.json.
