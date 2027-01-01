@@ -295,11 +295,17 @@ def _detach_census_selection_8616(
 def _publish_census_rows_8616(
     projection: _CensusProjection, selected_blocks: object, terminal: object,
     census_rows: dict[int, tuple[object, dict[int, IRBlock]]] | None,
+    *, owned_inventory: bool = False,
 ) -> tuple[dict[int, IRBlock], tuple[tuple[int, int], ...], int]:
     """Detach only the selected rows, keeping the projection private."""
     selected, narrowed_prefixes = _select_census_rows_8616(projection.blocks, selected_blocks, terminal)
     inherited_prefixes = tuple(row for row in iter(projection.prefix_rows) if row[0] in selected)
     prefix_rows = inherited_prefixes + tuple(row for row in iter(narrowed_prefixes) if row not in inherited_prefixes)
+    if (owned_inventory and terminal is None and not prefix_rows
+            and type(selected_blocks) is frozenset and selected_blocks == cast(dict[int, IRBlock], projection.blocks).keys()):
+        # Indexing was charged by the fetch. Charge the selection and
+        # transfer the whole graph without retaining a sibling or a memo.
+        return selected, (), len(selected)
     detached, copy_work = _detach_census_selection_8616(
         projection, selected,
         census_rows if terminal is None and not prefix_rows else None,
@@ -368,7 +374,9 @@ def _request_native_census_blocks_8616(
     path state, manifest, or store verdict. All returned rows are detached;
     deliberate mutation of a returned frozen node cannot poison later reuse.
 
-    A canonical warm clone for a callee or growing terminal becomes the private
+    A one-shot whole inventory can consume the canonical warm clone
+    directly after source reauthentication. No projection retains those
+    rows. Other callee and growing terminal clones become the private
     inventory. Other growth under a freshly checked source key reuses the
     retained projection's already-private full blocks; only new, missing or
     widened rows are freshly detached, and ``work_units`` charges the copying
@@ -409,6 +417,7 @@ def _request_native_census_blocks_8616(
     record = session.records.get(slot)
     projection = None if record is None else record.census
     work_units = 0
+    owned_inventory = False
     if (projection is None or operator.ne(projection.key, before[0])
             or not _projection_covers_8616(projection, selected_blocks, terminal)):
         rows, detached_hit = _fetch_inventory_8616(
@@ -424,8 +433,9 @@ def _request_native_census_blocks_8616(
         if blocks is None:
             return None
         if projection is None and not retain_cold_projection:
-            # A terminal chained proof already owns its returned blocks locally.
-            # Keep the raw dictionary only for the common detached publication below.
+            # Only a canonical, detached fetch can transfer its complete
+            # inventory. This temporary projection is never published.
+            owned_inventory = detached_hit
             projection = _CensusProjection(after[0], after[1], blocks, True, ())
             work_units = len(rows)
         else:
@@ -441,7 +451,7 @@ def _request_native_census_blocks_8616(
             # Index every raw block header, but copy only the rows not already private.
             work_units = len(rows) + growth_work
     detached, prefix_rows, copy_work = _publish_census_rows_8616(
-        projection, selected_blocks, terminal, census_rows,
+        projection, selected_blocks, terminal, census_rows, owned_inventory=owned_inventory,
     )
     work_units += copy_work
     if direct_evidence_deadline_expired_8616(project):

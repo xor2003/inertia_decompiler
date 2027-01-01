@@ -1840,6 +1840,7 @@ def _native_effect_blocks_8616(
     selected_blocks: object = None,
     terminal: object = None,
     sources: list[NativeCensusSourceBinding8616] | None = None,
+    whole_selection: bool = False,
 ) -> object:
     """Re-derive one artifact's native blocks through the authoritative importer.
 
@@ -1877,7 +1878,9 @@ def _native_effect_blocks_8616(
                 terminal=terminal,
                 allow_conditional_source=ctx.prefix_capture_requested or sources is not None,
                 census_rows=ctx.census_rows,
-                retain_cold_projection=not (
+                # A scoped callee requesting its source already retains
+                # a private byte record. Allow a full one-shot clone.
+                retain_cold_projection=not whole_selection and not (
                     terminal is not None and isinstance(ctx, _PathCensusContext8616)
                     # A service-bearing boot capture needs the same source key
                     # for later admission. A cold one-shot proof does not.
@@ -5717,7 +5720,8 @@ def _census_callee_bytes_8616(
         _native_effect_blocks_8616(ctx, callee.coverage.boundary)
         if selected_blocks is None else
         _native_effect_blocks_8616(ctx, callee.coverage.boundary, selected_blocks=selected_blocks,
-                                   sources=sources if retain else None)
+                                   sources=sources if retain else None,
+                                   whole_selection=retain and len(selected_blocks) == len(artifact.blocks))
     )
     if isinstance(native, Real16InvocationFailure8616):
         # Census-level refusal: no row was classified, so the row ledger

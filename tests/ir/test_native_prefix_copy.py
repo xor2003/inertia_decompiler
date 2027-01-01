@@ -513,3 +513,36 @@ def test_warm_callee_keeps_unpublished_blocks_private(native_world, monkeypatch)
         assert full and len(full.blocks) == 2
         assert full.blocks[head].instrs[0].addr == head
         assert copies == [{head}, set(full.blocks)]
+
+
+def test_complete_cold_selection_transfers_only_a_fresh_owned_clone(native_world):
+    """Consume a complete clone once. Neither the source nor a later request can alias it."""
+    project, boundary = native_world
+    head = boundary.addr
+    with cache.native_import_request_8616():
+        original = vex._census_raw_native_blocks_8616(project, boundary)
+        assert original
+        selected = frozenset(block.addr for block in original)
+        first = _select(project, boundary, selected, retain_cold_projection=False, census_rows={})
+        assert first and first.source_binding and not first.prefix_rows
+        assert first.work_units <= 2 * len(selected)
+        assert first.blocks[head] is not next(block for block in original if block.addr == head)
+        object.__setattr__(first.blocks[head].instrs[0], "addr", -1)
+        second = _select(project, boundary, selected, retain_cold_projection=False, census_rows={})
+        assert second and second.blocks[head].instrs[0].addr == head
+        partial = _select(project, boundary, selected, (head, head), retain_cold_projection=False, census_rows={})
+        assert partial and partial.prefix_rows == ((head, head),)
+
+
+def test_complete_cold_selection_detaches_borrowed_inventory(native_world, monkeypatch):
+    """Even a complete set from a replacement fetch must remain private."""
+    project, boundary = native_world
+    with cache.native_import_request_8616():
+        original = vex._census_raw_native_blocks_8616(project, boundary)
+        assert original
+        selected = frozenset(block.addr for block in original)
+        monkeypatch.setattr(vex, "_fetch_terminal_census_rows_8616", lambda *_: (original, False))
+        result = _select(project, boundary, selected, retain_cold_projection=False, census_rows={})
+        assert result and result.work_units > 2 * len(selected)
+        for block in original:
+            assert result.blocks[block.addr] is not block
