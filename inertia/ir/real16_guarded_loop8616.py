@@ -110,8 +110,9 @@ def guarded_loops_8616(
     stop: int | None,
     excluded: Collection[tuple[int, int]],
     budget: list[int],
+    *, unavailable_members: Collection[int] = (),
 ) -> tuple[GuardedLoop8616, ...]:
-    """Recognize a natural inner loop even when its exit can return via a call."""
+    """Retain all CFG edges but exclude already owned blocks from new loop bodies."""
     predecessors: dict[int, list[int]] = {}
     for addr in scope:
         budget[0] -= 1
@@ -121,6 +122,7 @@ def guarded_loops_8616(
             if target in scope and (addr, target) not in excluded:
                 predecessors.setdefault(target, []).append(addr)
     boundaries = {head} if stop is None else {head, stop}
+    boundaries.update(unavailable_members)
     regions: list[GuardedLoop8616] = []
     for header, incoming in sorted(predecessors.items()):
         if (

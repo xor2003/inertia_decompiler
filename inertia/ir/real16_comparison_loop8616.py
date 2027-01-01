@@ -433,7 +433,16 @@ def loop_replays_8616(
         replays = (*replays, ComparisonLoopReplay8616(counted))
     remaining = ctx.work_limit - ctx.work_units
     budget = [remaining]
-    scans = guarded_loops_8616(blocks, scope, head, ctx.stop_block_addr, excluded, budget)
+    # Independence forbids any existing member or entry predecessor
+    # inside another region. Keep exterior edges for the final check.
+    reserved: set[int] = set()
+    for region in existing:
+        budget[0] -= len(region.members) + 1
+        reserved.update(region.members)
+        reserved.add(region.predecessor)
+    scans = guarded_loops_8616(
+        blocks, scope, head, ctx.stop_block_addr, excluded, budget, unavailable_members=reserved,
+    )
     ctx.work_units += remaining - budget[0]
     for scan in scans:
         candidate = ComparisonLoop8616(

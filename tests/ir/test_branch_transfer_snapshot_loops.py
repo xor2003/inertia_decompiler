@@ -143,3 +143,39 @@ def test_read_only_natural_loop_requires_one_header_exit(variant):
         assert loop.members == {20, 30}
     else:
         assert not loops
+
+
+@pytest.mark.parametrize("reserved", [{20}, {30}, {10}, {40}])
+def test_unavailable_loop_members_do_not_hide_adjacent_guards(reserved):
+    """Reserve owned members, but allow another loop to share an exterior input or exit."""
+    from inertia.ir.real16_guarded_loop8616 import guarded_loops_8616
+
+    blocks = {block.addr: block for block in _inner_branch_loop(1).blocks}
+    budget = [100]
+    loops = guarded_loops_8616(blocks, set(blocks), 0, 40, (), budget, unavailable_members=reserved)
+    if reserved & {20, 30}:
+        assert not loops
+        if 20 in reserved:
+            assert budget == [100 - len(blocks)]
+    else:
+        assert [loop.members for loop in loops] == [{20, 30}]
+
+
+def test_guard_discovery_cost_is_independent_of_reserved_header_width():
+    """A service loop already owns the header even when it contains many read-only rows."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from inertia.ir.real16_comparison_loop8616 import loop_replays_8616
+    from inertia.ir.real16_service_loop8616 import ServiceLoop8616
+
+    service = ServiceLoop8616(frozenset({20, 30}), 20, 10, 30, 30, (20, 40))
+    costs = []
+    for width in (1, 64):
+        blocks = {block.addr: block for block in _inner_branch_loop(1).blocks}
+        blocks[20] = replace(blocks[20], instrs=blocks[10].instrs * width + blocks[20].instrs)
+        blocks[30] = replace(blocks[30], instrs=(IRInstr("CALL", None, (), addr=30),))
+        ctx = SimpleNamespace(work_units=0, work_limit=20000, stop_block_addr=40, machine_bytes={})
+        assert not loop_replays_8616(ctx, blocks, set(blocks), 0, 40, (), service)
+        costs.append(ctx.work_units)
+    assert costs[0] == costs[1]
