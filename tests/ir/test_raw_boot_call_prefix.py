@@ -1239,18 +1239,25 @@ def test_queried_loop_call_requires_a_return_on_the_backedge(monkeypatch, supply
         assert rows[-1].refusal_site.instruction_addr == 0x1056
 
 
-@pytest.mark.parametrize(("offset", "leaf", "early_exit", "proved"), [
-    (-70, "", "", True), (-73, "", "", False), (-69, "5853c3", "", False), (-69, "31edc3", "", True),
-    (-69, "ebf9", "c3", True), (-69, "ebf9", "f4", False),
+_STACK_PROBE = bytes.fromhex("598bdc2bd8720a3b1eb60072048be3ffe1ebfe")
+
+
+@pytest.mark.parametrize(("offset", "leaf", "early_exit", "helper", "proved"), [
+    (-70, "", "", b"", True), (-73, "", "", b"", False),
+    (-69, "5853c3", "", b"", False), (-69, "31edc3", "", b"", True),
+    (-69, "ebf9", "c3", b"", True), (-69, "ebf9", "f4", b"", False),
+    (-69, "31c0e86700c3", "", _STACK_PROBE, True), (-69, "31c0e86600c3", "", _STACK_PROBE, False),
+    (-69, "b80200e8660083c402c3", "", _STACK_PROBE, True), (-69, "b80200e86600c3", "", _STACK_PROBE, False),
 ])
-def test_backward_loop_call_uses_live_near_frame(monkeypatch, offset, leaf, early_exit, proved):
-    """Reject nested calls and wrong return words. A BP clobber removes the cross-visit constant."""
+def test_backward_loop_call_uses_live_near_frame(monkeypatch, offset, leaf, early_exit, helper, proved):
+    """Require a verified probe and restored SP. Recheck live bytes and BP across visits."""
     from inertia.ir import real16_boot_return as returns
 
     caller = bytes.fromhex("55 8bec 83ec04 c746fc0000 eb03 ff46fc 837efc0c 7d05 e8")
     caller += offset.to_bytes(2, "little", signed=True) + bytes.fromhex("ebf2 8be5 5d c3")
     project, boundary, raw, boot = _prefix_world(
         callee_code=caller, authenticated_memory=True, earlier_leaf=bytes.fromhex(leaf), early_exit=bytes.fromhex(early_exit),
+        child_code=helper,
     )
     source = _install(monkeypatch, project, boundary, boot, nested_end=0x1040 + len(caller))
     resolver = _resolver(project)
@@ -1266,5 +1273,5 @@ def test_backward_loop_call_uses_live_near_frame(monkeypatch, offset, leaf, earl
     assert (prefix is not None and prefix.complete) is proved
     if proved:
         assert dict(prefix.callsite_call_state).get("bp") == (None if leaf == "31edc3" else 252)
-        project.loader.memory.store(0x1059 + offset, b"\xf4")
+        project.loader.memory.store(0x1080 if helper else 0x1059 + offset, b"\xf4")
         assert not prefix.complete

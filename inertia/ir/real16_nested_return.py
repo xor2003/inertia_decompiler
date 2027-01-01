@@ -6,7 +6,7 @@ Responsibility: Replay a nested near call inside an authenticated return partiti
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import cast
 
@@ -261,7 +261,7 @@ def cross_chained_probe_8616(
         if probes is None:
             record = _live_boot_target_8616(ctx, caller, artifact, block, instruction, registers, memory)
             if record is not None:
-                return _cross_live_boot_leaf_8616(ctx, record, registers, memory, direction, returned_state)
+                return _cross_live_boot_body_8616(ctx, record, registers, memory, direction, returned_state)
         return domain._census_resource_failure_8616(ctx) or domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
     callee, boundary = surface
     failure = domain._census_helper_surface_8616(ctx, callee, boundary)
@@ -525,12 +525,12 @@ def _live_leaf_control_bound_8616(ctx: domain._PathCensusContext8616, body: IRFu
     return True
 
 
-def _cross_live_boot_leaf_8616(
+def _cross_live_boot_body_8616(
     ctx: domain._PathCensusContext8616, record: EntryDomainCallPreservation8616,
     registers: dict[str, int], memory: PathMemory8616, direction: bool | None,
     returned_state: domain._PathState8616 | None,
 ) -> domain.Real16InvocationFailure8616 | None:
-    """Replay a closed native leaf for this crossing only, without publishing a universal proof."""
+    """Replay a closed body with only authenticated probe calls for this visit."""
     if record.target_addr is None or record.entry is None:
         return domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
     boundary = preservation._scoped_callee_boundary_8616(ctx.project, record.target_addr, record.entry)
@@ -542,7 +542,8 @@ def _cross_live_boot_leaf_8616(
             or not _live_leaf_control_bound_8616(ctx, body)):
         return domain.Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
     ctx.work_units += sum(len(b.instrs) + 1 for b in body.blocks)
-    if any(row.op == "CALL" for b in body.blocks for row in b.instrs):
+    calls = tuple(row for b in body.blocks for row in b.instrs if row.op == "CALL")
+    if any(row.addr is None or _probe_boundary_8616(boundary, row.addr, ctx.selector) is None for row in calls):
         return domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
     site = record.callsite_addr
     frame = bound_near_frame_8616(ctx, body, site, ctx.machine_bytes.get(site), site + 3, registers, memory)
@@ -553,6 +554,8 @@ def _cross_live_boot_leaf_8616(
         return failure
     if not domain._feasibility_code_unmodified_8616(ctx, memory):
         return domain._census_resource_failure_8616(ctx) or domain.Real16InvocationFailure8616.CODE_WRITE_VIOLATION
+    if calls:
+        frame = replace(frame, probe_caller=boundary)
     return _cross_live_boot_frame_8616(ctx, record, frame, registers, memory, direction, returned_state)
 
 

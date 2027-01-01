@@ -1542,12 +1542,13 @@ class _OwnedPrefixCensus8616:
 
 @dataclasses.dataclass(frozen=True)
 class NestedLeafFrame8616:
-    """Exact near continuation consumed only while replaying its universal leaf."""
+    """Exact near continuation and optional caller boundary for nested probe replay."""
 
     artifact: IRFunctionArtifact
     ss: int
     sp: int
     ip: int
+    probe_caller: ExactFunctionRangeBoundary8616 | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -5252,6 +5253,14 @@ def _callee_scope_crossing_8616(
     returned_state: _PathState8616 | None = None,
 ) -> Real16InvocationFailure8616 | None:
     """Consume a service or a child call authenticated by the current return partition."""
+    frame = ctx.nested_leaf_frame
+    if frame is not None and frame.artifact is artifact and frame.probe_caller is not None:
+        from .real16_nested_return import cross_chained_probe_8616
+
+        return cross_chained_probe_8616(
+            ctx, frame.probe_caller, artifact, block, instruction, cast(dict[str, int], registers),
+            memory, direction, returned_state,
+        )
     if interrupt_call_vector_8616(instruction) is not None:
         return _declared_service_crossing_8616(ctx, artifact, instruction, registers, memory)
     if ctx.nested_return_scope is not None:
