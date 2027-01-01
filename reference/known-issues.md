@@ -13252,3 +13252,11 @@ Installed GP149 expired within 0x12b3 at 125449/128000 shared units.
 The worker has still not proved the crossing or exhausted work.
 Keep the added byte check and the strict acceptance gate. See plan
 GP181 and gp181/installededge.json.
+
+### GP182 Terminal read replay saves work but the deadline remains
+
+Before 0x12b3 GP149 now spends 112031 units. The pending CALL
+expired at 3116 local units. No evidence of a time gain. Measure
+native key reconstruction separately and preserve fresh source
+checks. Strict DENSW still requires both selector and preservation
+proofs. See plan GP182 and gp182/installededge.json.

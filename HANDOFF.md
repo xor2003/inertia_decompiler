@@ -8,6 +8,19 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP182 (2be620d13). The GP149 ledger through 0x1630 settlement
+now costs 112031/128000. Six sites saved 732 units. No timing gain
+established. The 0x12b3 row expired after 3116 local units. Native
+225 passed and six targeted checks passed on source and installed.
+Next target actual CPU time. Measure how frequently the same decoded
+instruction key is recomputed inside raw_boot_native_surface_cache
+on the 0x12d8 --boot-call 0x129a --boot-return probe. It appeared
+in 257 of 5207 GP179 stacks. Compare exact signature inputs, avoid
+retaining mutable instruction identities and test changes to bytes,
+operands, CFG and producer ownership. Preserve GP149 limits.
+Evidence .cache/agent-tool-output/cov-1224/gp182/ including
+{first,after,edge,installededge}.json and .cache/gp182{,f}-dos/.
+
 GP181 (55d92366d). Native return leaves now consume the sealed
 projection once. Do not drop the post-projection byte check. The
 mutation control reproduced stale success without it. 186 native

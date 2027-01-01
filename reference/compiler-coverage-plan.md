@@ -89,6 +89,51 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP182 Recheck actual reads at terminal conditional branches, 1 January 2027
+
+The GP181 0x12d8 target spends 10271, 10865 and 11428 local units
+at 0x138f, 0x1398 and 0x139b. In the final pass the independent
+branch snapshots cost 810 units. Even after convergence a terminal
+branch with one LOAD repeated the entire arithmetic block, including
+77 instructions at 0x1362. A small stable branch charged 144 units
+both ways before this change.
+
+Keep actual instruction identities, spans and answers with the
+current transfer only. Eligible blocks have a single terminal branch,
+an inert repeat consult, no store or call, and a current owned pure
+reader. Recheck each read against a private copy of entry memory,
+charge each check and compare the ordered answers before sharing the
+verdict. A changed value, missing read, observable hook or changed
+ownership keeps ordinary replay. Withheld edges still require
+independent replay. No memo crosses requests or fixed-point rounds.
+Rebinding the new helpers initially left the optimization enabled.
+Both source and native binding controls now require refusal.
+
+2be620d13. Six targeted tests passed on source and installed Cython.
+Expanded native selection 225 passed. Scoped lint has the same 19
+findings as before the production changes. The ty counts remain 108
+for feasibility and 475 for invocation. No full gates. Isolated 0x12d8
+return_proved both times, 7.10 s before and 8.78 s after. Last
+0x139b row 1180 raw, normalized, classified and materialized facts
+each and zero failures. No time gain claimed.
+
+Compare edge.json and installededge.json on GP149. Local work saved
+148 each at 0x138f, 0x1398 and 0x139b, 111 at 0x1354, 92 at 0x1732
+and 85 at 0x16a1. Shared cost before 0x12b3 fell 112763 to 112031.
+Both managed runs expired at index 13. The installed run spent 3116
+local units of the 15969 remaining, with zero facts at this incomplete
+stage. No work exhaustion or semantic verdict at the pending CALL.
+
+DENSW msc51-small conditional full_program returned 255/255. Both
+generated C files matched GP181 exactly, including three scalar calls.
+All 16 dispatch inputs matched and RET 254, STORE 2, BRANCH 1 each
+gave behavior_failed. Strict decompile_failed with call_preservation_unproved
+and terminal_jump_selector_window_unproved. Both suite exits 1.
+No new credit. Evidence .cache/agent-tool-output/cov-1224/gp182/
+and .cache/gp182{,f}-dos/.
+
+15:56:10 to 16:17:42 CET, 21m32s wall including build and replay waits.
+
 ### GP181 Consume one sealed native return projection per leaf check, 1 January 2027
 
 GP179 stacks showed both the coverage and exit-selection routes
