@@ -527,3 +527,20 @@ def test_managed_work_includes_charges_outside_census_rows(monkeypatch, extra):
         assert evidence["shared_work"] == {
             "units": outer.census_work_units, "limit": outer.census_work_limit, "excess": extra,
         }
+
+
+@pytest.mark.parametrize("reason, field", [
+    (probe.Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED, "first_exhaustion"),
+    (probe.Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED, "first_deadline"),
+])
+def test_resource_stop_summary_preserves_the_inner_call(reason, field):
+    """The target of the census and the call being checked are different coordinates."""
+    from inertia.ir.real16_invocation_domain import InvocationCensusPhase8616, InvocationResourceStop8616
+
+    row = probe.InvocationCensusObservation8616(
+        1, 50, reason, None, 21, 20, 81, 100, 0, 0, 0, 0, 0, 0.1,
+        resource_stop=InvocationResourceStop8616(InvocationCensusPhase8616.CALLEE_BYTES, 13, 40),
+    )
+    found = probe.census_summary([row])[field]
+    assert found["callsite_addr"] == 50
+    assert found["resource_stop"] == {"phase": "callee_bytes", "start_units": 13, "callsite_addr": 40}

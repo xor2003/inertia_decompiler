@@ -706,7 +706,7 @@ def test_scalar_budget_observation_keeps_nested_unclassified_row_separate(addres
 
     ctx = SimpleNamespace(
         raw_facts=set(), work_units=0, accounted_work_units=0, work_limit=0,
-        first_failure_site=None, budget_site=None,
+        first_failure_site=None, budget_site=None, resource_stop=None,
     )
     block = IRBlock(100, (IRInstr("MOV", None, (), addr=address),))
     failure = owner._simulate_instruction_8616(
@@ -721,3 +721,33 @@ def test_scalar_budget_observation_keeps_nested_unclassified_row_separate(addres
         assert observation.budget_site is None
     else:
         assert observation.budget_site == owner.InvocationBudgetSite8616(96, 100, 102, 0)
+
+
+@pytest.mark.parametrize("work_limit, deadline, expected", [
+    (5, float("inf"), "CENSUS_WORK_EXCEEDED"),
+    (100, 0.0, "CENSUS_DEADLINE_EXCEEDED"),
+    (100, float("inf"), "CALLSITE_UNREACHABLE"),
+])
+def test_resource_stop_retains_feasibility_cost_without_a_fake_refusal(work_limit, deadline, expected):
+    """Resource evidence names the last phase even when no instruction was classified."""
+    from types import SimpleNamespace
+
+    from inertia.ir import real16_invocation_domain as owner
+
+    ctx = SimpleNamespace(
+        work_units=3, accounted_work_units=3, work_limit=work_limit, deadline=deadline,
+        first_failure_site=None, budget_site=None, resource_stop=None,
+    )
+    artifact = SimpleNamespace(function_addr=64)
+    result = SimpleNamespace(work_units=7, target_unreachable=True)
+    with owner.observe_invocation_censuses_8616() as rows:
+        failure = owner._census_feasible_path_callees_8616(ctx, artifact, {}, result, 70)
+        owner._observe_census_exit_8616(rows, 0.0, ctx, artifact, 70, failure, (0, 0, 0, 0, 0))
+    row, = rows
+    assert row.failure is owner.Real16InvocationFailure8616[expected]
+    assert row.refusal_site is row.budget_site is None
+    assert row.local_work_units == 10
+    if expected == "CALLSITE_UNREACHABLE":
+        assert row.resource_stop is None
+    else:
+        assert row.resource_stop == owner.InvocationResourceStop8616(owner.InvocationCensusPhase8616.FEASIBILITY_ACCOUNTING, 3)

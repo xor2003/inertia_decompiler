@@ -99,6 +99,8 @@ def census_summary(rows: list[InvocationCensusObservation8616]) -> dict[str, obj
                 "index": index,
                 "local_excess": max(0, row.local_work_units - row.local_work_limit),
                 "shared_excess": max(0, row.shared_work_units - row.shared_work_limit),
+                **({"function_addr": row.function_addr, "callsite_addr": row.callsite_addr,
+                    "resource_stop": asdict(row.resource_stop)} if row.resource_stop is not None else {}),
                 **({"budget_site": asdict(row.budget_site)} if row.budget_site is not None else {}),
             }
             for index, row in enumerate(rows)
@@ -110,7 +112,8 @@ def census_summary(rows: list[InvocationCensusObservation8616]) -> dict[str, obj
         "first_exhaustion": first,
         "first_deadline": next(
             (
-                {"index": index, "function_addr": row.function_addr, "callsite_addr": row.callsite_addr}
+                {"index": index, "function_addr": row.function_addr, "callsite_addr": row.callsite_addr,
+                 **({"resource_stop": asdict(row.resource_stop)} if row.resource_stop is not None else {})}
                 for index, row in enumerate(rows)
                 if row.failure is Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED
             ),

@@ -328,6 +328,8 @@ if TYPE_CHECKING:
 __all__ = [
     "DeclaredFunctionEntryLink8616",
     "InvocationCensusObservation8616",
+    "InvocationCensusPhase8616",
+    "InvocationResourceStop8616",
     "Real16CallChainLink8616",
     "Real16CallInvocation8616",
     "Real16EnclosedEntryLink8616",
@@ -779,6 +781,28 @@ class InvocationBudgetSite8616:
     row_index: int
 
 
+class InvocationCensusPhase8616(StrEnum):
+    """Last operation entered before a resource refusal reached the observer."""
+
+    NATIVE_IMPORT = "native_import"
+    CALLER_BYTES = "caller_bytes"
+    SPILL_REPLAY = "spill_replay"
+    FEASIBILITY_ACCOUNTING = "feasibility_accounting"
+    CALLEE_PROOF = "callee_proof"
+    CALLEE_BYTES = "callee_bytes"
+    PREFIX_EXTENSION = "prefix_extension"
+    SIMULATION = "simulation"
+
+
+@dataclasses.dataclass(frozen=True)
+class InvocationResourceStop8616:
+    """Phase entry charge and optional interior CALL, independent of refusal evidence."""
+
+    phase: InvocationCensusPhase8616
+    start_units: int
+    callsite_addr: int | None = None
+
+
 @dataclasses.dataclass(frozen=True)
 class InvocationCensusObservation8616:
     """Diagnostic snapshot at census exit, before optional prefix capture or admission."""
@@ -798,6 +822,7 @@ class InvocationCensusObservation8616:
     failure_count: int
     elapsed_s: float
     budget_site: InvocationBudgetSite8616 | None = None
+    resource_stop: InvocationResourceStop8616 | None = None
 
 
 _CENSUS_OBSERVATIONS_8616: ContextVar[list[InvocationCensusObservation8616] | None] = ContextVar(
@@ -1660,6 +1685,7 @@ class _PathCensusContext8616:
     #: diagnostic evidence for the exact failing site, never a guess.
     first_failure_site: Real16InvocationRefusalSite8616 | None = None
     budget_site: InvocationBudgetSite8616 | None = None
+    resource_stop: InvocationResourceStop8616 | None = None
     #: Per-edge feasibility verdicts computed once between byte binding
     #: and path-callee/effect simulation; ``live_blocks`` is the scope
     #: both later phases consume.
@@ -1728,6 +1754,15 @@ def _census_work_exceeded_8616(ctx: _PathCensusContext8616) -> cython.bint:
             ctx.work_units > ctx.work_limit
             or traversal.census_work_units > traversal.census_work_limit
         )
+
+
+@cython.ccall
+def _observe_census_phase_8616(
+    ctx: _PathCensusContext8616, phase: InvocationCensusPhase8616, callsite: int | None = None,
+) -> None:
+    """Record diagnostic progress only inside an explicitly observed traversal."""
+    if _CENSUS_OBSERVATIONS_8616.get() is not None:
+        ctx.resource_stop = InvocationResourceStop8616(phase, ctx.work_units, callsite)
 
 
 @cython.ccall
@@ -8899,6 +8934,7 @@ def _census_invocation_8616(
     requires each raw STORE to be exactly evaluated and disjoint from the
     whole fetched-byte manifest.
     """
+    _observe_census_phase_8616(ctx, InvocationCensusPhase8616.NATIVE_IMPORT)
     prefix = _select_prefix_extension_8616(ctx, artifact, boundary, seed, callsite_addr)
     native = _native_effect_blocks_8616(
         ctx, boundary, selected_blocks=dangerous,
@@ -8912,6 +8948,7 @@ def _census_invocation_8616(
     cast(dict[int, ExactFunctionRangeBoundary8616], ctx.native_block_boundaries)[artifact.function_addr] = boundary
     blocks_by_addr = {block.addr: block for block in artifact.blocks}
     boot_request = _boot_call_census_8616(ctx, callsite_addr) if prefix is None else None
+    _observe_census_phase_8616(ctx, InvocationCensusPhase8616.CALLER_BYTES)
     failure = _bind_invocation_blocks_8616(
         ctx, boundary, blocks_by_addr, dangerous, call_block, callsite_addr,
         None if boot_request is None else boot_request[0],
@@ -8923,6 +8960,7 @@ def _census_invocation_8616(
 
         edge = spill_exit_candidate_8616(ctx, boundary, call_block, callsite_addr)
         if edge is not None:
+            _observe_census_phase_8616(ctx, InvocationCensusPhase8616.SPILL_REPLAY)
             return replay_spill_path_8616(ctx, artifact, blocks_by_addr, dangerous, seed, edge)
     return _census_joined_paths_8616(
         ctx, artifact, boundary, dangerous, call_block, callsite_addr, seed,
@@ -9076,12 +9114,14 @@ def _finish_invocation_scope_8616(
         failure = _boot_exit_write_failure_8616(ctx, linear.state.memory)
         if failure is not None:
             return failure
+    _observe_census_phase_8616(ctx, InvocationCensusPhase8616.PREFIX_EXTENSION)
     extended = _complete_prefix_extension_8616(ctx, artifact, boundary, seed, prefix)
     if isinstance(extended, Real16InvocationFailure8616):
         return extended
     if extended:
         return None
     before = ctx.work_units
+    _observe_census_phase_8616(ctx, InvocationCensusPhase8616.SIMULATION)
     exits = _simulate_scope_8616(
         ctx,
         artifact,
@@ -9114,6 +9154,7 @@ def _census_feasible_path_callees_8616(
     through further authentication after budget or deadline exhaustion.
     """
     failure: object
+    _observe_census_phase_8616(ctx, InvocationCensusPhase8616.FEASIBILITY_ACCOUNTING)
     ctx.work_units += feasibility.work_units
     failure = _census_resource_failure_8616(ctx)
     if failure is not None:
@@ -9150,6 +9191,7 @@ def _census_path_callees_8616(
             if (operator.eq(addr, ctx.stop_block_addr) and type(instruction.addr) is int
                     and instruction.addr > callsite_addr):
                 continue
+            _observe_census_phase_8616(ctx, InvocationCensusPhase8616.CALLEE_PROOF, instruction.addr)
             consumed = _consume_call_boundary_8616(
                 ctx, artifact, blocks_by_addr[addr], instruction,
             )
@@ -9164,6 +9206,7 @@ def _census_path_callees_8616(
                     cast(Real16InvocationDomain8616 | None, scope),
                 ):
                     continue
+            _observe_census_phase_8616(ctx, InvocationCensusPhase8616.CALLEE_BYTES, instruction.addr)
             failure = _census_callee_bytes_8616(ctx, proof, consumed)
             if failure is not None:
                 return failure
@@ -10534,6 +10577,9 @@ def _observe_census_exit_8616(
             ctx.work_units, ctx.work_limit, traversal.census_work_units, traversal.census_work_limit,
             *counts, time.perf_counter() - started,
             ctx.budget_site if failure is Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED else None,
+            ctx.resource_stop if failure in (
+                Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED, Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED,
+            ) else None,
         ))
 
 
