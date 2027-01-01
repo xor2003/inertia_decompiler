@@ -89,6 +89,46 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP198 Transfer single-use terminal selections, 1 January 2027
+
+9f4311e65. Evidence .cache/agent-tool-output/cov-1224/gp198/. The
+GP197 prefixed probe paid a second row-graph copy after a detached
+canonical cache hit. check.log and trial.log show selection work for
+0x146e falling from 2252 to 81. Request provenance on one-shot
+terminal fetches. Transfer the selected subset or sliced prefix only
+from an authenticated fresh clone after source revalidation. Keep
+the ordinary copy for borrowed rows and retained inventory. No
+consumer memo or sibling projection can see the transferred graph.
+
+test_one_shot_terminal_clone_avoids_second_graph_copy failed on
+the owned case before, with its borrowed control passing. 34 passed
+after. Expanded source 179 passed in 27.80s, Cython 179 in 29.24s.
+lint-iteration exit 2 on two existing PEP 695 findings. ty exit 1,
+67 unchanged diagnostics. No broad quality gate.
+
+Installed GP196 commands with the GP141f EXE and receipt. edge.json
+proved in 45.50s (exit 0), 18603 local, 105748 shared versus 124940,
+5260 raw, normalized, classified and materialized, zero failures.
+with-prefix.json exit 1 in 46.28s. First 15 rows preserve facts and
+outcomes. Index 15 now refuses callsite_unreachable at 107648/128000
+without a deadline or work refusal. No budget changed. These runs
+overlapped DOS verification and establish lower work, not wall speed.
+
+Repeat GP138 near-call probe. near.json exit 4 in 3.82s. 0x11a6 to
+0x146e matches 17 STACK_PROBE bytes. Boundary missing and no proved
+SP delta. Distinguish the guarded indirect continuation from the RET
+at 0x139b. Segment preservation alone cannot certify a return.
+
+.cache/gp198-dos conditional full_program 255/255 in 130.82s. Both
+generated functions byte-identical to GP196 with all three scalar
+calls. dispatch 16/16 in 5.05s. Return 254, store 2 and branch 1
+each behavior_failed. .cache/gp198f-dos strict decompile_failed in
+61.40s with call_preservation_unproved and
+terminal_jump_selector_window_unproved. Both suites exit 1. No
+new unconditional acceptance.
+
+21:38:55 to 21:45:56 CET, 7m01s wall including build and replay waits.
+
 ### GP197 Distinguish incoming calls from shared return coordinates, 1 January 2027
 
 41ee22b54. Evidence .cache/agent-tool-output/cov-1224/gp197/. Repeat

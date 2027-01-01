@@ -13396,3 +13396,12 @@ from 0x11a6 legitimately reaches 0x139b. Installed replay preserves
 all 16 rows. Investigate repeated native block selection costs in IR.
 Closure requires the prefixed return proof within the original limits
 and separate conditional and strict DOS gates.
+
+### GP198 Prefixed work refusal resolved, child RET unreachable
+
+GP197 replay now reaches a semantic refusal at 107648 units. The
+0x11a6 near call matches the stack probe helper but the only RET
+candidate at 0x139b is unreachable for this entry state. Inspect
+the guarded continuation and stack effect in IR before admitting a
+return. Keep the negative guard and mutation controls, the GP149
+managed proof and independent strict and conditional DOS checks.

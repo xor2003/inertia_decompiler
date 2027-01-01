@@ -8,6 +8,17 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP198 (9f4311e65). GP197 work exhaustion resolved. GP196 prefixed
+probe now refuses callsite_unreachable, 107648/128000, index 15.
+Use gp198/with-prefix.json and near.json. 0x11a6 to 0x146e matches
+a 17-byte guarded stack probe with an indirect return. Inspect
+_child_record and the existing compiler helper proof. Test actual
+SP, AX, stack limit read, guard exits and continuation binding
+before consuming a helper return. Do not infer return from segment
+preservation or force the unreachable RET at 0x139b. GP149 managed
+proved at 105748. 179 tests in each mode. Conditional DENSW 255/255,
+dispatch 16/16, three mutations detected. Strict remains open.
+
 GP197 (41ee22b54). The GP196 question is resolved. Index 15 is
 0x11a0 CALL 0x11a6 into 0x146e targeting its sole reachable RET
 0x139b. Index 5 reaches the same RET from a different entry.
