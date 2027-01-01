@@ -2080,12 +2080,31 @@ def _kb_data_row_8616(
     )
 
 
+_TerminalReader8616 = Callable[[IRInstr, tuple[int, int] | None, PathMemory8616], int | None]
+_TerminalRead8616 = tuple[IRInstr, tuple[int, int] | None, int | None]
+
+
+@dataclasses.dataclass
+class _TerminalReads8616:
+    """Record actual LOAD questions for a store-free terminal transfer."""
+
+    reader: _TerminalReader8616
+    rows: list[_TerminalRead8616]
+
+    def __call__(self, instruction: IRInstr, span: tuple[int, int] | None, memory: PathMemory8616) -> int | None:
+        """Forward each read and retain only its instruction, address and answer."""
+        answer = self.reader(instruction, span, memory)
+        self.rows.append((instruction, span, answer))
+        return answer
+
+
 @dataclasses.dataclass(frozen=True, )
 class _BranchTransferObservation8616:
     """Provisional edge verdict from one block's latest entry state."""
 
     infeasible_edges: tuple[tuple[int, int], ...]
     evaluated_cjmps: cython.longlong
+    reads: tuple[_TerminalRead8616, ...] = ()
 
 
 @cython.dataclasses.dataclass()
@@ -2096,6 +2115,7 @@ class _BranchTransferCollector8616:
     observations: MutableMapping[int, _BranchTransferObservation8616]
     budget: list[int]
     retained: MutableMapping[int, _BranchTransferObservation8616] | None = None
+    loads: _TerminalReads8616 | None = None
 
     def __call__(self, instruction: IRInstr, registers: _KbRegs8616, tmps: _KbTmps8616) -> None:
         """Record only the first, terminal branch admitted by the normal walker."""
@@ -2105,7 +2125,7 @@ class _BranchTransferCollector8616:
         live = _cjmp_live_successor_8616(instruction, successors, registers, tmps)
         edges = tuple((self.block.addr, successor) for successor in iter(successors)
                       if live is not None and operator.ne(successor, live))
-        observation = _BranchTransferObservation8616(edges, 1)
+        observation = _BranchTransferObservation8616(edges, 1, () if self.loads is None else tuple(self.loads.rows))
         self.observations[self.block.addr] = observation
         if self.retained is not None:
             self.retained[self.block.addr] = observation
@@ -2261,6 +2281,8 @@ def _fixpoint_branch_sink_8616(
     transfers: dict[int, _BranchTransferObservation8616] | None,
     retained: dict[int, _BranchTransferObservation8616] | None,
     repeat_noop: Callable[[IRBlock], bool] | None,
+    reader: _TerminalReader8616 | None,
+    readonly: Callable[[], bool] | None,
 ) -> _BranchTransferCollector8616 | None:
     """Share the latest terminal verdict only when replay has no observable hooks.
 
@@ -2274,12 +2296,54 @@ def _fixpoint_branch_sink_8616(
     retained.pop(block.addr, None)
     if not block.instrs or block.instrs[-1].op != "CJMP" or repeat_noop is None or not repeat_noop(block):
         return sink
-    if _kb_snapshot_observed_8616(block, has_load_hook=True, retained_branch=block.instrs[-1]):
+    if _kb_snapshot_observed_8616(block, has_load_hook=False, retained_branch=block.instrs[-1], verify_loads=True):
         return sink
-    if sink is not None:
+    loads = None
+    if any(row.op == "LOAD" for row in block.instrs):
+        if not _terminal_reads_allowed_8616(block, reader, readonly):
+            return sink
+        assert reader is not None
+        loads = _TerminalReads8616(reader, [])
+    if sink is None:
+        sink = _branch_transfer_collector_8616(retained, block, budget)
+        assert sink is not None
+    else:
         sink.retained = retained
-        return sink
-    return _branch_transfer_collector_8616(retained, block, budget)
+    sink.loads = loads
+    return sink
+
+
+def _terminal_reads_allowed_8616(
+    block: IRBlock, reader: _TerminalReader8616 | None, readonly: Callable[[], bool] | None,
+) -> bool:
+    """Only a current pure reader without intervening writes can replay on entry memory."""
+    return reader is not None and readonly is not None and readonly() and all(
+        row.op != "STORE" for row in block.instrs
+    )
+
+
+def _terminal_reads_current_8616(
+    saved: _BranchTransferObservation8616, block: IRBlock, entry: _KbPathState8616,
+    reader: _TerminalReader8616 | None, readonly: Callable[[], bool] | None, budget: list[int],
+) -> bool:
+    """Recheck ordered reads before skipping arithmetic. A mismatch keeps normal replay."""
+    if _kb_snapshot_observed_8616(
+        block, has_load_hook=not saved.reads, retained_branch=block.instrs[-1], verify_loads=True,
+    ):
+        return False
+    if not saved.reads:
+        return True
+    if reader is None or not _terminal_reads_allowed_8616(block, reader, readonly):
+        return False
+    rows = tuple(row for row in block.instrs if row.op == "LOAD")
+    if len(rows) != len(saved.reads):
+        return False
+    memory = entry.memory.copy()
+    for row, (original, span, answer) in zip(rows, saved.reads, strict=True):
+        budget[0] -= 1
+        if budget[0] < 0 or row is not original or reader(row, span, memory) != answer:
+            return False
+    return True
 
 
 def _changed_entry_8616(
@@ -2400,6 +2464,7 @@ def _kb_fixpoint_8616(
                 continue
             sink = _fixpoint_branch_sink_8616(
                 blocks_by_addr[addr], budget, transfers, retained_terminal, repeat_consult_noop,
+                read_load, load_reader_readonly,
             )
             exits[addr] = _kb_block_exit_8616(
                 blocks_by_addr[addr],
@@ -2408,7 +2473,7 @@ def _kb_fixpoint_8616(
                 stop_after=callsite_addr if addr == call_block_addr else None,
                 sink=sink,
                 budget=budget,
-                read_load=read_load,
+                read_load=read_load if sink is None or sink.loads is None else sink.loads,
                 apply_repeat=apply_repeat,
                 apply_call=apply_call,
             )
@@ -2435,7 +2500,7 @@ def _kb_fixpoint_8616(
 @cython.ccall
 def _kb_snapshot_observed_8616(
     block: IRBlock, *, has_load_hook: cython.bint,
-    retained_branch: IRInstr | None = None,
+    retained_branch: IRInstr | None = None, verify_loads: bool = False,
     exempt_call: IRInstr | None = None,
     call_replay_unobserved: Callable[[IRInstr], bool] | None = None,
 ) -> cython.bint:
@@ -2461,6 +2526,9 @@ def _kb_snapshot_observed_8616(
     for instruction in block.instrs:
         if type(instruction) is not IRInstr or type(instruction.op) is not str:
             return True
+        if verify_loads and not has_load_hook and instruction.op == "LOAD":
+            # Separate receipt checks require a real callback for every such row.
+            continue
         if instruction is retained_branch and instruction.op == "CJMP":
             continue
         if instruction.op in ("CJMP", "CALL") or (
@@ -2604,8 +2672,8 @@ def _kb_cjmp_snapshots_8616(
         elif repeat_consult_noop is not None and repeat_consult_noop(block):
             budget[0] -= 1
             saved = None if retained_terminal is None else retained_terminal.get(addr)
-            if saved is not None and saved.evaluated_cjmps == 1 and reused_terminal is not None and not cut_block and not _kb_snapshot_observed_8616(
-                block, has_load_hook=True, retained_branch=block.instrs[-1]
+            if saved is not None and saved.evaluated_cjmps == 1 and reused_terminal is not None and not cut_block and _terminal_reads_current_8616(
+                saved, block, entries[addr], read_load, load_reader_readonly, budget
             ):
                 reused_terminal.append(saved)
                 continue

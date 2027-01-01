@@ -339,3 +339,45 @@ def test_scheduled_withheld_edge_still_needs_independent_replay() -> None:
     assert full.converged and (0, 40) in full.infeasible_edges
     assert _observations(reused) == _observations(full)
     assert reused.work_units == full.work_units
+
+
+@pytest.mark.parametrize("mode", ["stable", "observable", "changed", "store"])
+def test_terminal_load_rechecks_the_read_before_reusing_branch(mode):
+    """Only skip pure branch arithmetic after a current read of the same memory."""
+    base = _long_branch()
+    tmp = IRValue(MemSpace.TMP, source_tmp=1, size=2)
+    load = IRInstr("LOAD", tmp, (_value(0),), size=2, addr=28)
+    move = IRInstr("MOV", IRValue(MemSpace.REG, name="bx", size=2), (tmp,), size=2, addr=29)
+    before = (IRInstr("STORE", None, (_value(0), _value(1)), size=2, addr=27),) if mode == "store" else ()
+    head = base.blocks[0]
+    rows = (*head.instrs[:-3], *before, load, move, head.instrs[-1])
+    artifact = replace(base, blocks=(replace(head, instrs=rows), *base.blocks[1:]))
+
+    def run(retain):
+        reads = []
+
+        def read(instruction, span, _memory):
+            reads.append((instruction.addr, span))
+            return 1 if mode == "changed" and len(reads) > 1 else 0
+
+        result = _run(
+            artifact, read_load=read, retain_pure_terminal=retain,
+            apply_repeat=lambda *_: owner.RepeatedStoreStatus8616.NOT_APPLICABLE,
+            repeat_consult_noop=lambda _: True, load_reader_readonly=lambda: mode != "observable",
+        )
+        return result, reads
+
+    fresh, baseline = run(False)
+    reused, reads = run(True)
+    assert baseline and reads[:2] == baseline[:2]
+    assert _observations(reused) == _observations(fresh)
+    if mode == "stable":
+        assert reused.work_units < fresh.work_units
+    elif mode == "changed":
+        # The first replay falls back. Later rounds may reuse the new answer.
+        assert len(reads) > len(baseline)
+        assert (0, 35) in reused.infeasible_edges
+    else:
+        assert reused.work_units >= fresh.work_units
+    if mode == "observable":
+        assert reads == baseline
