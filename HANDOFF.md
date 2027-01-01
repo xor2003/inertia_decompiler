@@ -8,6 +8,15 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP188 (bfb59a36d). Isolate 0x1634 --boot-call 0x129f --boot-managed
+on GP149. This proves in 12s installed, 410 fewer shared units. Inspect
+.cache/agent-tool-output/cov-1224/gp188/{verdict.log,postdos.json}.
+The 0x12b3 work stop now lacks a scalar budget site, still crossing
+0x129a. Next isolate loop replay work in 0x12d8, especially known-bit
+branch transfer after scalar execution. Preserve every STORE and guard
+and compare the 1927-fact control before the full worker. Native 299
+passed. Strict DENSW remains unproven.
+
 GP187 (d32b4413a). CALL scratch now respects branch demand. Managed
 GP149 reaches simulation. See .cache/agent-tool-output/cov-1224/gp187/
 again.json for first shared work excess inside 0x12d8, instruction

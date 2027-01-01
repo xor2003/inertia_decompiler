@@ -13302,3 +13302,12 @@ The second attempt hit shared work first in 0x12d8 block 0x1370 row 28.
 Measure repeated callee work under the same budgets and keep incomplete
 ledger counts visible. Require strict DENSW replay to close the existing
 call_preservation_unproved and terminal_jump_selector_window_unproved.
+
+### GP188 Native REP admission and remaining simulation cost
+
+After sharing shape evidence across the loop and REP checks, GP149
+still exceeds shared work in simulation while crossing 0x129a. The
+postdos receipt has no scalar budget site. Do not carry over GP187's
+0x1370 attribution. Strict DOS retry retains call_preservation_unproved
+and terminal_jump_selector_window_unproved. The isolated passing
+0x129f probe does not establish 0x12b3 or full program acceptance.

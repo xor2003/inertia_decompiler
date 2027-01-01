@@ -89,6 +89,37 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP188 Reuse independent REP shape and native block evidence, 1 January 2027
+
+bfb59a36d. Isolate GP149 with 0x1634 --boot-call 0x129f --boot-managed.
+Source monitoring found 6024 simulation units for 1180 unique rows
+inside 0x12d8. Both 0x1347 and 0x1350 already had whole native bindings
+but repeated a 110 and 95 row shape walk. The read-only loop check now
+retains the shape by pinned block and encoding within the census. A hit
+also needs the current complete native pair. Keep decoding live bytes.
+A prefix, cold shape or replacement still needs a row walk. Changed
+bytes and changed native rows must refuse.
+
+One red, four controls green before repair, then added the bytes control.
+48 source in 24.04s, 299 native in 202.22s, ten installed in 14.89s.
+Scoped lint and ty retain baseline findings. No broad gate claim.
+Installed single-worker 0x129f proved in 12.00s. Work fell from 65545
+to 65135, two visits each retaining 1927 raw, normalized, classified
+and materialized facts with zero failures. No timing comparison to
+instrumented runs. GP149 at 0x12b3 timed out twice before that row.
+After DOS replay the same limits gave census_work_exceeded in simulation
+at 128018 shared, 16794 local, no scalar budget site, 1495/1495/1495/1494/1.
+The deadline also expired by final reporting. No new acceptance.
+
+First conditional and strict attempts timed out. Conditional dispatch
+alone matched 16/16. Retried with unchanged limits. DENSW msc51-small
+conditional full_program 255/255, both bodies identical to GP187,
+three scalar calls, dispatch 16/16. Return 254, store 2 and branch 1
+mutations each behavior_failed. Strict decompile_failed. All suite exits 1.
+Evidence .cache/agent-tool-output/cov-1224/gp188/ and .cache/gp188{,f,r,rf}-dos/.
+
+17:38:26 to 18:11:49 CET, 33m23s wall including build and replay waits.
+
 ### GP187 Restrict optional CALL refinement by branch demand, 1 January 2027
 
 d32b4413a. The GP185 profile showed 599 of the last 643 samples in
