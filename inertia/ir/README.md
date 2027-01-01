@@ -146,6 +146,12 @@ digests are checked by `inertia.native_bundle`, shared with the mandatory native
 lifter. Compilation does not change graph equality or proof obligations.
 Loader controls run in `tests/ir/test_source_graph_native_backend.py`.
 
+Immutable graph facts retain the ordered canonical node keys. Equality and
+hashing read those keys directly. The public `records` property constructs
+a detached tuple of named records for each reader. Keep the tuple locally
+when inspecting several nodes. The private dataclass field layout is not
+a serialization format. Use the canonical encoder for persisted graph data.
+
 ## Branch observations from pure callee transfers
 
 An owned callee feasibility walk may record a terminal branch's edge verdict

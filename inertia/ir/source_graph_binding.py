@@ -1057,13 +1057,23 @@ class ImmutableSourceGraphFacts8616:
 
     function_addr: cython.longlong
     roots: object
-    records: object
+    _record_keys: tuple[tuple[tuple[str, ...], tuple[object, ...]], ...]
     function_refusals: object = field(
         compare=False
     )
     block_refusals: object = field(
         compare=False
     )
+
+    @property
+    def records(self) -> tuple[FrozenSourceNodeRecord8616, ...]:
+        """Expose detached records without putting wrappers on the seal comparison path.
+
+        Equality and hashing consume the encoder's complete immutable keys.
+        Keep wrappers private to each reader so edits cannot affect a later
+        comparison or another projection of this snapshot.
+        """
+        return tuple(FrozenSourceNodeRecord8616(names, values) for names, values in self._record_keys)
 
 
 @cython.ccall
@@ -1138,10 +1148,7 @@ def capture_immutable_source_graph_facts_8616(
     return ImmutableSourceGraphFacts8616(
         function_addr,
         tuple(encoder.block(block) for block in builtins.iter(blocks)),
-        tuple(
-            FrozenSourceNodeRecord8616(names, values)
-            for names, values in builtins.iter(encoder.record_keys)
-        ),
+        encoder.record_keys,
         tuple(
             _frozen_refusal_8616("function_refusals", refusal, encoder)
             for refusal in builtins.iter(function_refusals)

@@ -444,3 +444,16 @@ def test_cyclic_and_malformed_graphs_reject() -> None:
     object.__setattr__(malformed, "instrs", ["not-a-node"])
     with pytest.raises(SourceGraphSerializationError8616):
         capture_immutable_source_graph_facts_8616(0x1000, (malformed,))
+
+
+def test_record_view_cannot_change_captured_graph_evidence() -> None:
+    """Even a forced edit to an exported node must leave the seal and hash intact."""
+    _, _, artifact, _, _ = _surface()
+    facts = capture_immutable_source_graph_facts_8616(artifact.function_addr, artifact.blocks)
+    reference = capture_immutable_source_graph_facts_8616(artifact.function_addr, artifact.blocks)
+    before = hash(facts)
+    exposed = facts.records[0]
+    object.__setattr__(exposed, "values", ())
+    assert facts == reference
+    assert hash(facts) == before
+    assert facts.records == reference.records
