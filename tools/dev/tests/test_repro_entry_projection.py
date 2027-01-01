@@ -549,3 +549,25 @@ def test_resource_stop_summary_preserves_the_inner_call(reason, field):
     found = probe.census_summary([row])[field]
     assert found["callsite_addr"] == 50
     assert found["resource_stop"] == {"phase": "callee_bytes", "start_units": 13, "callsite_addr": 40}
+
+
+@pytest.mark.parametrize(("child", "bound"), [(0x1043, True), (0x1044, False)])
+def test_nested_child_after_mandatory_call(monkeypatch, child, bound):
+    """A later child requires the same preceding CALL as the enclosing return proof."""
+    from tests.ir.test_raw_boot_call_prefix import HEAD, PREFIX_CALL, _install, _prefix_world
+
+    caller = bytes.fromhex("e83d00 e83a00 c3")
+    project, boundary, _, boot = _prefix_world(callee_code=caller)
+    _install(monkeypatch, project, boundary, boot, nested_end=0x1040 + len(caller))
+    status, evidence = probe.boot_call(project, HEAD, PREFIX_CALL, 0x1040, child_site=child, child_prefix=True)
+    assert evidence["child_prefix_only"] is True
+    assert status is (probe.BootCallStatus.CHILD_PREFIX_PROVED if bound else probe.BootCallStatus.REFUSED)
+    if bound:
+        sites = [row["callsite_addr"] for row in evidence["censuses"]]
+        assert sites.index(0x1040) < sites.index(child)
+
+
+def test_child_prefix_cannot_stand_in_for_a_return():
+    """A prefix needs a CALL coordinate even if an enclosing return was requested."""
+    with pytest.raises(ValueError, match="prefix"):
+        probe.boot_call(None, 1, 2, 3, prove_return=True, child_prefix=True)
