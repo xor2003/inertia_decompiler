@@ -8,6 +8,17 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP204. Live CS now binds backward relative jumps in closed leaves.
+DENSW still requires the guarded switch and nested probe. The isolated
+GP141f experiment .cache/agent-tool-output/cov-1224/gp204/fast.py
+uses a hypothetical CS and initial table, never admission evidence.
+It confirms _return_path_jump_8616 for 0x1177 -> 0x1169 and
+_evaluate_indices for 12/12. corrupt.py changes the first table
+word and fails at index 0. Next derive the same inputs from the
+live boot frame, verify the helper at 0x1116 and memory reaching
+the guard at 0x1172 before consuming edges. Keep both original
+refusals on the imported artifact until the proofs hold.
+
 GP203 (9ffc44001). Reuse the GP202 input below with --boot-child
 0x11c8 --boot-child-prefix --boot-with-prefix in place of
 --boot-independent-child 0x11c8. See gp203/installed.json row 20.

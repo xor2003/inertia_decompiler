@@ -89,6 +89,35 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP204 Bind relative jumps on live leaf paths, 1 January 2027
+
+52beb1d55. Evidence .cache/agent-tool-output/cov-1224/gp204/.
+Pending relative jumps in a closed leaf require CS preservation over
+every block, fresh native jump evidence, a destination inside the live
+window and a unique matching successor. Keep refusals on the raw IR.
+The small 0x1014 -> 0x100f regression failed before the change, then
+passed with C3 while HLT remained refused. Scoped lint, ty, architecture
+and six focused cases passed. Eight files with source passed 373 tests
+(170.72s), native boot prefix file passed 92 (46.70s), one warning each.
+
+GP141f DENSW with hypothetical CS 0x110 and loader table 0x1182 only
+(fast.py, corrupt.py and helper.py). The default maps 0x1177 -> 0x1169,
+the probe maps 0x1116 -> 0x146e with return IP 0x19, and the 12 guarded
+indices yield raw/normalized/classified/materialized/failed 12/12/12/12/0.
+Zeroing word zero yields dispatch_target_mismatch at index 0. These are
+isolated checks, without proof of the live table or probe return.
+Installed child prefix remains coverage_unbound at 0x11c8, 33.54s,
+523/523/523/522/1 with 111915 shared units, exit 1 without deadline.
+
+Real DOS dense_switch@msc51-small remains conditional full_program
+255/255 in .cache/gp204-dos (122.69s). Both C bodies identical to
+GP203, three scalar dispatch calls, dispatch matched 16/16. RET,
+STORE and BRANCH correctly failed at 254, 2 and 1. Strict
+.cache/gp204f-dos (65.79s) still reports call_preservation_unproved
+and terminal_jump_selector_window_unproved. Both suite exits 1.
+
+22:55:35 to 23:06:42 CET, 11m07s wall including build and replay waits.
+
 ### GP203 Verify backward near calls in a live boot frame, 1 January 2027
 
 9ffc44001. Evidence .cache/agent-tool-output/cov-1224/gp203/. When the

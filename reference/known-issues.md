@@ -13450,3 +13450,11 @@ check still lacks closed coverage. The 12 candidate switch edges need
 independent table and path evidence and the call at 0x1116 needs return
 evidence. Reproduce with the GP203 handoff command. Require complete
 child replay and strict DOS acceptance before closing this issue.
+
+### GP204 DENSW guard and nested probe remain open
+
+The GP204 leaf proof covers only closed code without nested calls.
+The isolated DENSW test locates the same helper at 0x146e as the
+earlier probe. Recheck SS:SP and the new saved IP at 0x1116 and
+prove memory reaching the switch guard. Neither the candidate
+table nor the earlier call's successful return proves this visit.
