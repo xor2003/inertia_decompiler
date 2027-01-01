@@ -8,6 +8,17 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP172 (756be281e, master) supersedes the GP171 terminal refusal.
+The same GP148 command below proves the 0x14a6 return at 0x1630
+(11697/20000 local, 107325/128000 shared). See the GP172 plan entry
+and .cache/agent-tool-output/cov-1224/gp172/{proof,edge}.json.
+GP149 managed 0x11a0 --boot-call 0x12b3 --boot-managed still reports
+census_missing (first exhaustion 20154/20000 at 0x12b3).
+Next check whether real16_boot_return._record can consume the proved
+0x12a2 call under the same prefix. Check preservation before changing
+_has_return_candidate_8616, which currently requires a native RET.
+Keep direct discovery, call preservation and strict acceptance separate.
+
 GP171 (c2093ce90) binds the 86-block 0x14a6 callee and reaches
 the 0x1630 terminal census. The raw JMP stays pending. A scoped
 MZ test proves the projected return and rejects mutated bytes.

@@ -89,6 +89,42 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP172 Scoped replay of a saved return address, 1 January 2027
+
+Use the GP148 probe on GP141f DENSW.EXE and its launch receipt with
+`0x14a6 --boot-call 0x12a2 --boot-return --boot-with-prefix`.
+The GP171 baseline exhausted the local budget at 0x1630 (20120/20000,
+115748/128000 shared). The feasibility pass alone charged 13077 units
+before the path replay. The loop regression also failed its work bound.
+
+After complete native binding, only a matching conditional return in the
+authenticated callee can use single-path replay. Charge the initial block
+scan and every transition, rebind rows on revisits and require a proven
+successor. Refuse unknown conditions, calls and off-graph transfers.
+Publish exclusions only after reaching the terminal within budget, removing
+every edge ever taken, including both outcomes of a terminating loop.
+Other sites retain the joined analysis. Limits are unchanged.
+
+Installed master 756be281e proved the return in 47.21 s on the original
+input. At 0x1630 the census used 11697/20000 local and 107325/128000 shared,
+with raw/normalized/classified/materialized/failure 1580/1580/1580/1580/0.
+Ten focused tests passed in source and on installed Cython. The broader
+native selection passed 487 tests in 209.83 s with one dependency warning.
+Scoped lint-iteration exited 2 with the same 19 pre-existing findings.
+No full quality or pipeline gate is claimed.
+
+GP149 still returns census_missing at 0x12b3 (20154 local, 88132
+shared, 3049/3049/3049/3048/1, later 128003 shared). Check the
+preservation record for 0x12a2 before expanding automatic demand.
+The conditional full_program DOS round trip matched 255/255.
+All three mutations failed comparison as expected (RET 254, STORE 2,
+BRANCH 1). The helper matched all 16 inputs. Generated helper and
+caller bytes match GP171, retaining all three scalar calls.
+Strict rc=1 decompile_failed, terminal_jump_selector_window_unproved
+and call_preservation_unproved. No new function or cell acceptance.
+Evidence in .cache/agent-tool-output/cov-1224/gp172 and .cache/gp172{,f}-dos.
+Observed 12:14:55 to 12:38:28 CET (23m33s including builds and waits).
+
 ### GP171 Separate saved near returns from internal dispatch, 1 January 2027
 
 Use GP163 with the GP141f DENSW image and launch receipt. GP170

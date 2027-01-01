@@ -13170,3 +13170,12 @@ census charges in real16_invocation_domain. Require the independently
 revalidated projected return and strict DOS comparison to close.
 GP149 still stops first at 0x12b3. GP171 conditional DOS matched,
 strict GP171f still fails selector and call preservation checks.
+
+### GP172 DENSW caller still misses the scoped return proof
+
+The GP148 probe at 0x12a2 now proves the return, but GP149 at 0x12b3
+still exhausts local work (20154/20000). Check the preservation record
+in real16_boot_return before attributing the gap to its native RET filter.
+Require managed replay without exhaustion and strict DOS acceptance.
+GP172 strict still reports call_preservation_unproved and
+terminal_jump_selector_window_unproved. See the plan for controls.
