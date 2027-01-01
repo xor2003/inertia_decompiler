@@ -74,7 +74,7 @@ def _recompute(boot: object) -> object:
 def _prefix_world(
     *, second_call: bool = False, returns: bool = True, nested: bool = False, joined: bool = False,
     callee_code: bytes | None = None, services: bool = False, resize: bool = False, child_code: bytes | None = None,
-    authenticated_memory: bool = False,
+    authenticated_memory: bool = False, earlier_leaf: bytes = b"",
 ) -> tuple:
     """Retain genuine bytes, frontend census and raw native IR.
 
@@ -87,6 +87,8 @@ def _prefix_world(
 
     image = bytearray(b"\x90" * 0x81)
     image[:2] = bytes.fromhex("eb1e")
+    assert len(earlier_leaf) <= 12 and not (earlier_leaf and (services or resize))
+    image[0x14:0x14 + len(earlier_leaf)] = earlier_leaf
     if joined:
         image[:6] = bytes.fromhex("7402 eb00 eb1a")
     if services:
@@ -1234,3 +1236,31 @@ def test_queried_loop_call_requires_a_return_on_the_backedge(monkeypatch, supply
         assert prefix is None
         assert rows[-1].failure is Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
         assert rows[-1].refusal_site.instruction_addr == 0x1056
+
+
+@pytest.mark.parametrize(("offset", "leaf", "proved"), [
+    (-70, "", True), (-73, "", False), (-69, "5853c3", False), (-69, "31edc3", True),
+])
+def test_backward_loop_call_uses_live_near_frame(monkeypatch, offset, leaf, proved):
+    """Reject nested calls and wrong return words. A BP clobber removes the cross-visit constant."""
+    from inertia.ir import real16_boot_return as returns
+
+    caller = bytes.fromhex("55 8bec 83ec04 c746fc0000 eb03 ff46fc 837efc0c 7d05 e8")
+    caller += offset.to_bytes(2, "little", signed=True) + bytes.fromhex("ebf2 8be5 5d c3")
+    project, boundary, raw, boot = _prefix_world(callee_code=caller, authenticated_memory=True, earlier_leaf=bytes.fromhex(leaf))
+    source = _install(monkeypatch, project, boundary, boot, nested_end=0x1040 + len(caller))
+    resolver = _resolver(project)
+    link = returns._descend(
+        project, returns.RawBootCallRequest8616(source, PREFIX_CALL, ()), raw, boundary, resolver,
+    )
+    assert link is not None
+    record, = returns.independent_boot_child_records_8616(
+        project, link.callee_artifact, link.callee_boundary, 0x1056, resolver,
+    )
+    assert record.failure is owner.EntryDomainCallPreservationFailure8616.SELECTOR_WINDOW_UNPROVED
+    prefix = returns.prove_nested_boot_prefix_8616(project, link, 0x1056, resolver)
+    assert (prefix is not None and prefix.complete) is proved
+    if proved:
+        assert dict(prefix.callsite_call_state).get("bp") == (None if leaf else 252)
+        project.loader.memory.store(0x1059 + offset, b"\xf4")
+        assert not prefix.complete

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import partial
 from typing import cast
 
 from inertia.frontend.x86_16.frontend_direct_callsite_index import (
@@ -257,6 +258,10 @@ def cross_chained_probe_8616(
         return failure
     surface = _probe_return_surface_8616(ctx, caller, artifact, block, instruction, registers, memory, probes)
     if surface is None:
+        if probes is None:
+            record = _live_boot_target_8616(ctx, caller, artifact, block, instruction, registers, memory)
+            if record is not None:
+                return _cross_live_boot_leaf_8616(ctx, record, registers, memory, direction, returned_state)
         return domain._census_resource_failure_8616(ctx) or domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
     callee, boundary = surface
     failure = domain._census_helper_surface_8616(ctx, callee, boundary)
@@ -347,16 +352,27 @@ def bound_near_frame_8616(
     encoded: bytes | None, continuation: int, registers: dict[str, int], memory: PathMemory8616,
 ) -> domain.NestedLeafFrame8616 | None:
     """Bind the native E8 destination and continuation to the actual stacked offset."""
+    destination = _live_near_destination_8616(ctx, site, encoded, continuation, registers, memory)
+    if destination is None or destination[0] != artifact.function_addr:
+        return None
+    return domain.NestedLeafFrame8616(artifact, registers["ss"], registers["sp"], destination[1])
+
+
+def _live_near_destination_8616(
+    ctx: domain._PathCensusContext8616, site: int | None, encoded: bytes | None,
+    continuation: int, registers: dict[str, int], memory: PathMemory8616,
+) -> tuple[int, int] | None:
+    """Recover the destination and saved IP only for the authenticated current code window."""
     if type(site) is not int or not encoded or len(encoded) != 3 or encoded[0] != 0xE8:
         return None
     base = ctx.selector << 4
     ip = site + 3 - base
     target = base + ((ip + int.from_bytes(encoded[1:], "little", signed=True)) & 0xFFFF)
-    if (not 0 <= ip <= 0xFFFF or continuation != site + 3
-            or target != artifact.function_addr or registers.get("cs") != ctx.selector
+    if (not 3 <= ip <= 0xFFFF or continuation != site + 3
+            or registers.get("cs") != ctx.selector
             or not _frame_holds_continuation_8616(registers, memory, ip)):
         return None
-    return domain.NestedLeafFrame8616(artifact, registers["ss"], registers["sp"], ip)
+    return target, ip
 
 
 def cross_native_leaf_8616(
@@ -430,3 +446,108 @@ def _apply_leaf_8616(
                 ctx, proof, caller, instruction, initial, seed, exits, nested_start=nested_start,
             )
     return failure
+
+
+def _live_boot_target_8616(
+    ctx: domain._PathCensusContext8616, caller: ExactFunctionRangeBoundary8616,
+    artifact: IRFunctionArtifact, block: IRBlock, instruction: IRInstr,
+    registers: dict[str, int], memory: PathMemory8616,
+) -> EntryDomainCallPreservation8616 | None:
+    """Bind a selector-only refusal to this visit's native E8, current CS and saved IP."""
+    from inertia.lowering.analysis_helpers import resolve_direct_call_target_from_instruction_8616
+    from inertia.semantics.direct_near_call_target_binding import DirectNearCallTargetBindingFailure8616
+
+    from .real16_boot_return import independent_boot_child_records_8616
+
+    link = ctx.chain
+    site = instruction.addr
+    if (type(link) is not domain.Real16CallChainLink8616
+            or link.parent.kind is not domain.Real16InvocationKind8616.RAW_BOOT_ENTRY_PATH
+            or link.callee_artifact is not artifact or link.callee_boundary is not caller
+            or caller.project is not ctx.project):
+        return None
+    if (type(site) is not int
+            or ctx.nested_leaf_frame is not None or ctx.feasibility_parent is not None
+            or registers.get("cs") != ctx.selector or not domain._feasibility_callsite_bytes_current_8616(ctx, instruction)):
+        return None
+    rows = independent_boot_child_records_8616(
+        ctx.project, artifact, caller, site, partial(resolve_direct_call_target_from_instruction_8616, ctx.project),
+    )
+    if len(rows) != 1:
+        return None
+    record = rows[0]
+    if (record.failure is not preservation.EntryDomainCallPreservationFailure8616.SELECTOR_WINDOW_UNPROVED
+            or record.binding is None or record.binding.failure is not DirectNearCallTargetBindingFailure8616.SELECTOR_WINDOW_UNPROVED
+            or record.instruction is not instruction or record.block is not block):
+        return None
+    if record.entry is None or record.entry.is_far or record.callsite_addr != site:
+        return None
+    destination = _live_near_destination_8616(ctx, site, ctx.machine_bytes.get(site), site + 3, registers, memory)
+    if destination is None:
+        return None
+    target, _ip = destination
+    if (record.entry.bound_near_coordinates(caller) != (site + 3, target)
+            or target != record.target_addr or target != record.entry.target_addr):
+        return None
+    return record
+
+
+def _cross_live_boot_leaf_8616(
+    ctx: domain._PathCensusContext8616, record: EntryDomainCallPreservation8616,
+    registers: dict[str, int], memory: PathMemory8616, direction: bool | None,
+    returned_state: domain._PathState8616 | None,
+) -> domain.Real16InvocationFailure8616 | None:
+    """Replay a closed native leaf for this crossing only, without publishing a universal proof."""
+    if record.target_addr is None or record.entry is None:
+        return domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+    boundary = preservation._scoped_callee_boundary_8616(ctx.project, record.target_addr, record.entry)
+    if boundary is None or boundary.conditional_edges or boundary.near_return_continuations is not None:
+        return domain._census_resource_failure_8616(ctx) or domain.Real16InvocationFailure8616.COVERAGE_UNBOUND
+    body = domain.real16_native_census_import_8616(ctx.project, boundary)
+    if (body is None or not domain.closed_ir_boundary_cfg_8616(boundary, body)
+            or not domain._instruction_census_matches_8616(boundary, body)
+            or body.refusals or any(b.refusals for b in body.blocks)):
+        return domain.Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
+    ctx.work_units += sum(len(b.instrs) + 1 for b in body.blocks)
+    if any(row.op == "CALL" for b in body.blocks for row in b.instrs):
+        return domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+    site = record.callsite_addr
+    frame = bound_near_frame_8616(ctx, body, site, ctx.machine_bytes.get(site), site + 3, registers, memory)
+    if frame is None:
+        return domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+    failure = domain._census_helper_surface_8616(ctx, body, boundary)
+    if failure is not None:
+        return failure
+    if not domain._feasibility_code_unmodified_8616(ctx, memory):
+        return domain._census_resource_failure_8616(ctx) or domain.Real16InvocationFailure8616.CODE_WRITE_VIOLATION
+    return _cross_live_boot_frame_8616(ctx, record, frame, registers, memory, direction, returned_state)
+
+
+def _cross_live_boot_frame_8616(
+    ctx: domain._PathCensusContext8616, record: EntryDomainCallPreservation8616, frame: domain.NestedLeafFrame8616,
+    registers: dict[str, int], memory: PathMemory8616, direction: bool | None,
+    returned_state: domain._PathState8616 | None,
+) -> domain.Real16InvocationFailure8616 | None:
+    """Require each terminal to return through the original frame and meet all native effects."""
+    body = frame.artifact
+    ends = [b for b in body.blocks if not b.successor_addrs]
+    if not ends or any(not b.instrs or b.instrs[-1].op != "RET" or ctx.machine_bytes.get(b.instrs[-1].addr) != b"\xc3"
+                       for b in ends):
+        return domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+    seed = domain._PathState8616(dict(registers), memory.copy(), direction)
+    ctx.nested_leaf_frame = frame
+    try:
+        with domain.source_bound_callee_transfer_8616(ctx, body, None):
+            exits = domain._simulate_scope_8616(
+                ctx, body, frozenset(b.addr for b in body.blocks), body.function_addr, seed,
+                stop_after=None, callsite_addr=None, infeasible_edges=frozenset(),
+            )
+    finally:
+        ctx.nested_leaf_frame = None
+    if isinstance(exits, domain.Real16InvocationFailure8616):
+        return exits
+    if not domain._feasibility_callsite_bytes_current_8616(ctx, record.instruction):
+        return domain._census_resource_failure_8616(ctx) or domain.Real16InvocationFailure8616.NATIVE_BYTES_MISMATCH
+    return domain._transport_callee_exits_8616(
+        {"cs", "ss"}, frozenset(b.addr for b in ends), exits, registers, memory, returned_state,
+    )
