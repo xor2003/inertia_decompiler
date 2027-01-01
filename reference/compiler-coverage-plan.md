@@ -89,6 +89,43 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP160 Project the scalar REP comparison into known bits, 1 January 2027
+
+At the 0x12d8 scan, all.log shows known-bits repeat work following
+an authenticated scalar comparison in the same visit. The former
+callback built a full register seed before returning the supplied
+effect, charging the entire block again. Transfer this effect through
+the same known-bits register writer. Require comparison encoding and
+one exact fallthrough. Account the successor check, register and
+memory copies and writes. Keep scalar fetch, row binding, iterations,
+memory authority, services and nested calls intact. Independent
+known-bits visits still invoke and budget their own repeat evaluator.
+
+Four 128-row controls consumed 130 units against 24 before the repair.
+Compare CMPS and SCAS against independent known-bits evaluation at
+zero and nonzero count. Preserve unrelated lanes and flags. Refuse
+wrong encoding, missing or ambiguous fallthrough and insufficient
+budget. Scoped lint passed, ty reports 108 diagnostics versus 112
+before in the same two modules with no added messages. Full gates
+unrun. Evidence in .cache/agent-tool-output/cov-1224/gp160.
+
+738ae6a2d. Source selection 83 passed, Cython 181 passed, installed
+41 passed. GP148 child.json returned child_bound, exit 0, shared work
+14990 to 14872 with all three census rows unchanged apart from cost
+and elapsed time. GP149 edge.json exited 1. Through the 0x12b3 refusal
+at index 12 shared work dropped from 104075 to 103367. Local work
+still exceeded 20000 at 20003 crossing 0x129f (3049/3049/3049/3048/1).
+The deadline flag was set after 17 rows. All 17 match GP159 apart
+from cost and elapsed time. No conclusion about row 18 from this run.
+
+Fresh declared gp160-dos passed full_program conditional (suite exit
+1). Both C bodies matched GP159 byte for byte. All three dispatch
+calls still pass one word by value. DOS 255/255, 16/16 dispatch inputs
+equal. RET 254, STORE 2 and BRANCH 1 all behavior_failed. No new
+strict run or cell promotion. Next isolate the preliminary caller
+feasibility walk charged before crossing 0x129a. Check which suffix
+blocks supply control or call-cut evidence before eliding any work.
+
 ### GP159 Prepare a mandatory boot call after branches, 1 January 2027
 
 The GP149 DENSW entry branches before 0x129a. A linear search cannot

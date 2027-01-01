@@ -13067,3 +13067,9 @@ GP159 moves first GP149 exhaustion to index 12 at the same 0x129f
 crossing. Shared exhaustion moved to 0x12b7. Strict gp159f-dos still
 has the 0x1110 selector and 0x11a0 call preservation refusals.
 A matching input state at 0x12d8 cannot certify the nested services.
+
+GP160 saves 708 shared work units through the GP149 local refusal.
+The installed run had its deadline flag set after 17 rows and no
+individual deadline refusal. No evidence for the last GP159 row in
+that run. Declared DENSW remains conditional. Scoped ty on both
+loop and feasibility modules retains 108 diagnostics (112 before).

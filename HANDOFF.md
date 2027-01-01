@@ -8,6 +8,13 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP160 (738ae6a2d) projects authenticated REP comparison effects.
+GP148 child 14872 shared. GP149 edge.json reached index 12 at
+103367 shared, 20003 local, deadline flag after 17 rows. Fresh
+declared gp160-dos conditional. GP159 strict blockers remain.
+Measure the preliminary caller feasibility walk and check suffix
+control and call-cut consumers. Do not skip any required evidence.
+
 GP159 (57c336c33) prepares the first mandatory boot call after
 branches. See gp159/edge.json. GP149 saves 4760 shared units but
 0x12b3 still exhausts local work at index 12 crossing 0x129f.
