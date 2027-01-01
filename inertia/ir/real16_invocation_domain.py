@@ -826,6 +826,8 @@ class InvocationCensusObservation8616:
     elapsed_s: float
     budget_site: InvocationBudgetSite8616 | None = None
     resource_stop: InvocationResourceStop8616 | None = None
+    # Decoded parent (function head, CALL address). The census target may itself be a RET.
+    caller_edge: tuple[int, int] | None = None
 
 
 _CENSUS_OBSERVATIONS_8616: ContextVar[list[InvocationCensusObservation8616] | None] = ContextVar(
@@ -10720,6 +10722,7 @@ def _observe_census_exit_8616(
     observations: list[InvocationCensusObservation8616] | None, started: float,
     ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, callsite_addr: int,
     failure: Real16InvocationFailure8616 | None, counts: tuple[int, int, int, int, int],
+    chain: _RetainedInvocationLink8616 = None,
 ) -> None:
     """Read the ambient ledger at exit without charging or retaining the proof context."""
     if observations is None:
@@ -10735,6 +10738,7 @@ def _observe_census_exit_8616(
             ctx.resource_stop if failure in (
                 Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED, Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED,
             ) else None,
+            (chain.callsite.caller_start, chain.callsite.callsite_addr) if type(chain) is Real16CallChainLink8616 else None,
         ))
 
 
@@ -10977,7 +10981,7 @@ def _derive_invocation_domain_body_8616(
     )
     counts = _census_counts_8616(ctx)
     raw_fact_count, normalized_fact_count, classified_fact_count, materialized_count, failure_count = counts
-    _observe_census_exit_8616(observations, census_started, ctx, artifact, callsite_addr, failure, counts)
+    _observe_census_exit_8616(observations, census_started, ctx, artifact, callsite_addr, failure, counts, chain)
     consultation = (
         _EntryCallPoolConsultation8616.READ
         if ctx.entry_call_pool_consulted

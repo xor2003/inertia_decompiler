@@ -871,6 +871,9 @@ def test_nested_raw_entry_replays_the_call_without_a_redundant_head(monkeypatch,
     assert record is not None
     sites = [(row.function_addr, row.callsite_addr) for row in rows]
     assert (0x1040, 0x1041) in sites
+    assert rows[0].caller_edge is None
+    child = rows[sites.index((0x1080, 0x1080))]
+    assert child.caller_edge == (0x1040, 0x1041)
     assert (0x1040, 0x1040) not in sites
     assert sites[:sites.index((0x1040, 0x1041))] == [(HEAD, PREFIX_CALL)]
     assert sites.count((0x1040, 0x1041)) == sites.count((0x1080, 0x1080)), sites

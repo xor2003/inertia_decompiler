@@ -121,6 +121,11 @@ def test_first_census_limit_preserves_local_and_shared_order():
     refused = replace(ok, failure=probe.Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED)
     local = replace(refused, function_addr=3, local_work_units=21, shared_work_units=98)
     shared = replace(refused, shared_work_units=101)
+    nested = replace(shared, caller_edge=(10, 11))
+    for failure, key in ((probe.Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED, "first_exhaustion"),
+                         (probe.Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED, "first_deadline")):
+        stop = probe.census_summary([replace(nested, failure=failure)])[key]
+        assert (stop["caller_function_addr"], stop["caller_callsite_addr"]) == (10, 11)
     assert probe.census_summary([ok])["first_exhaustion"] is None
     report = probe.census_summary([ok, ok, local, shared])
     assert report["first_exhaustion"] == {"index": 2, "local_excess": 1, "shared_excess": 0}

@@ -90,6 +90,14 @@ def unproved_details(entry: UnprovedDeclaredEntry8616) -> dict[str, object]:
     return details
 
 
+def _caller_coordinates(row: InvocationCensusObservation8616) -> dict[str, int]:
+    """Identify the incoming CALL independently of the queried row in the callee."""
+    if row.caller_edge is None:
+        return {}
+    function, site = row.caller_edge
+    return {"caller_function_addr": function, "caller_callsite_addr": site}
+
+
 def census_summary(rows: list[InvocationCensusObservation8616]) -> dict[str, object]:
     """Index work and deadline refusals separately in census exit order."""
     visits = Counter((row.function_addr, row.callsite_addr) for row in rows)
@@ -97,6 +105,7 @@ def census_summary(rows: list[InvocationCensusObservation8616]) -> dict[str, obj
         (
             {
                 "index": index,
+                **_caller_coordinates(row),
                 "local_excess": max(0, row.local_work_units - row.local_work_limit),
                 "shared_excess": max(0, row.shared_work_units - row.shared_work_limit),
                 **({"function_addr": row.function_addr, "callsite_addr": row.callsite_addr,
@@ -113,6 +122,7 @@ def census_summary(rows: list[InvocationCensusObservation8616]) -> dict[str, obj
         "first_deadline": next(
             (
                 {"index": index, "function_addr": row.function_addr, "callsite_addr": row.callsite_addr,
+                 **_caller_coordinates(row),
                  **({"resource_stop": asdict(row.resource_stop)} if row.resource_stop is not None else {})}
                 for index, row in enumerate(rows)
                 if row.failure is Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED
