@@ -8,6 +8,16 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP192 (77b761a24). 340 native passed. Conditional DENSW 255/255,
+dispatch 16/16, mutations detected, strict still fails. Reproduce
+GP149 using .cache/agent-tool-output/cov-1224/gp192/postdos.json.
+The shared stop now reaches 0x1634 block 0x165d at 0x166e, local
+19913/20000, shared 128007/128000. Inspect the nested 0x166e
+crossing and its earlier successful census at 53777 shared.
+Measure remaining binding and replay work separately. No inference
+of total required work from first excess. Keep native copies isolated
+across censuses and retain the nonleaf prefix refusal.
+
 GP191 (e55b661cd). Conditional DENSW 255/255, dispatch 16/16 and
 all mutations detected. Strict still fails. GP190 output variation
 reproduced by disabling three simplifiers, original cause unknown.

@@ -89,6 +89,43 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP192 Defer service-loop bits across a scalar write, 1 January 2027
+
+77b761a24. A service loop may carry a proven branch and one
+straight-line successor to the next gate. The scalar walk still
+executes every access. An observed exit or service reset consumes
+no bit state. Otherwise replay both in order, checking each edge
+and resource stop before using the result. Unknown or mismatched
+predecessors still refuse. No budget change. Preserve separate
+census native copies and the leaf-only prefix proof. In the 0x129f
+diagnostic, merely requesting service-free capture did not save work.
+
+Evidence .cache/agent-tool-output/cov-1224/gp192/. The five-handle
+indexed write failed the new ceiling at 2992 and passed at 2870 local
+units with 297 raw, normalized, classified and materialized, zero
+failures. Scoped lint-iteration and ty clean, 62 source in 9.26s,
+340 native in 169.14s, 12 installed in 10.21s. No full gate claim.
+With GP141f DENSW.EXE and its launch receipt, run python -m
+tools.dev.repro_entry_projection EXE RECEIPT 0x1634 --boot-call
+0x129f --boot-managed. Native isolated.json proved in 16.73s,
+62615 to 62005 shared, 1927 facts at each stage, zero failures.
+For GP149 use 0x11a0 --boot-call 0x12b3 --boot-managed. Installed
+edge.json expired after 52.72s at callee_bytes 0x12a2. postdos.json
+reached shared work exhaustion in 50.58s without deadline expiry.
+First excess at 128007/128000 shared, 19913/20000 local, simulation
+refusal site 0x1634 block 0x165d instruction 0x166e, budget_site null.
+2517 raw, normalized and classified, 2515 materialized, two failures.
+Final 128218 includes later accounting. Both managed runs exited 1.
+
+Repeat GP191 suite commands with gp192-dos for conditional and
+gp192f-dos for strict. Conditional full_program passed 255/255 in
+173.14s. Both bodies identical to GP191, all three scalar calls
+retained. Dispatch 16/16 in 6.67s. Return 254, store 2 and branch 1
+each behavior_failed. Strict decompile_failed in 125.54s. Both suite
+exits 1. No new accepted cell.
+
+19:36:21 to 19:56:43 CET, 20m22s wall including build and replay waits.
+
 ### GP191 Trace guarded pass decisions, 1 January 2027
 
 e55b661cd. Enable INERTIA_DEBUG_PASS_TIMES to collect a sibling

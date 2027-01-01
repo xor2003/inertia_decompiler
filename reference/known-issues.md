@@ -13340,3 +13340,13 @@ timeout. On recurrence retain the worker timing file and its sibling
 .decisions.jsonl for both runs. Compare the first diverging decision
 and its input before changing postprocess. Strict GP191vf still
 refuses call preservation and the terminal selector window.
+
+### GP192 Managed DENSW reaches the nested call at 0x166e
+
+The second installed GP149 run reached a simulation refusal in
+0x1634 at 0x166e while proving 0x12b3. The first exceeded ledger
+was shared, with only 87 local units left. Exact triggering row
+unknown (null budget_site). Compare the prior 0x166e census and
+the nested crossing in gp192/postdos.json. Keep both resource limits
+and require a completed proof before accepting. Strict DENSW retains
+call_preservation_unproved and terminal_jump_selector_window_unproved.
