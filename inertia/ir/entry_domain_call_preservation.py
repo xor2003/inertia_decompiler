@@ -4413,7 +4413,21 @@ def _indirect_callee_view_8616(
     chain = scope.chain
     if type(chain) is not Real16CallChainLink8616 or scope.project is not project:
         return None
-    discovery = discover_invocation_indirect_target_8616(chain.parent, chain.callsite)
+    # Reuse only the candidate. The view below still authenticates the seed,
+    # native bytes, terminal evidence and projection under the current scope.
+    from .invocation_indirect_target import InvocationIndirectTarget8616
+
+    discovery = None
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        for retained in traversal.indirect_rediscoveries.values():
+            candidate = retained[0]
+            if (type(candidate) is InvocationIndirectTarget8616 and candidate.return_spill is not None
+                    and candidate.invocation is chain.parent and candidate.decoded_call is chain.callsite
+                    and candidate.instruction_addr == scope.callsite_addr):
+                discovery = candidate
+                break
+    if discovery is None:
+        discovery = discover_invocation_indirect_target_8616(chain.parent, chain.callsite)
     if discovery is None:
         return None
     bundle = raw_x86_16_import_bundle_for_artifact_8616(project, boundary, artifact)
@@ -5513,7 +5527,10 @@ def _return_call_evidence_8616(
         return None
     if not any(row.addr == domain.callsite_addr and row.op == "RET"
                for block in chain.callee_artifact.blocks for row in block.instrs):
-        return None
+        view = _indirect_callee_view_8616(project, chain.callee_artifact, chain.callee_boundary, domain)
+        if (view is None or view.discovery.return_spill is None
+                or view.discovery.instruction_addr != domain.callsite_addr or not view.complete_for(domain)):
+            return None
     closure, refusal = _callee_closure_8616(project, encoded[1], resolution, domain, entry)
     if closure is None:
         return None

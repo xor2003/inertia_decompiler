@@ -382,7 +382,7 @@ def test_spill_exit_preserves_pending_raw_control(mutation):
 @pytest.mark.parametrize("body", ["8cd8 8ed8 83ec02", "8cd8 8ec0 be0002 bf1002 fc ac aa 08c0 75fa"])
 def test_spill_exit_can_be_selected_as_a_nested_return(body):
     """A caller-bound exit needs both the terminal census and fresh projected RET."""
-    from inertia.ir.real16_boot_return import prove_nested_boot_return_8616
+    from inertia.ir.real16_boot_return import _record, prove_nested_boot_return_8616
     from tests.ir.test_invocation_indirect_target import SWITCH
 
     code = bytes.fromhex("8f060002 " + body + " ff260002")
@@ -393,20 +393,25 @@ def test_spill_exit_can_be_selected_as_a_nested_return(body):
     def resolver(row):
         return resolve_direct_call_target_from_instruction_8616(project, row)
 
-    with census.observe_invocation_censuses_8616() as observed:
-        proved = prove_nested_boot_return_8616(project, scope.chain, resolver)
-    exits = [row for row in observed if row.callsite_addr == view.discovery.instruction_addr]
-    assert exits
-    for row in exits:
-        assert row.failure is None
-        assert row.raw_fact_count == row.materialized_count > 0
-        # The two-visit byte copy used 1401 units for 176 rows before exact replay.
-        assert row.local_work_units <= 6 * row.raw_fact_count
-    assert proved is not None and proved.complete
-    assert proved.callsite_addr == view.discovery.instruction_addr
-    assert not proved.infeasible_edges  # Both edges of the two-visit loop execute.
-    project.loader.memory.store(view.discovery.instruction_addr, b"\x90")
-    assert prove_nested_boot_return_8616(project, scope.chain, resolver) is None
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        with census.observe_invocation_censuses_8616() as observed:
+            proved = prove_nested_boot_return_8616(project, scope.chain, resolver)
+        exits = [row for row in observed if row.callsite_addr == view.discovery.instruction_addr]
+        assert exits
+        for row in exits:
+            assert row.failure is None
+            assert row.raw_fact_count == row.materialized_count > 0
+            # The two-visit byte copy used 1401 units for 176 rows before exact replay.
+            assert row.local_work_units <= 6 * row.raw_fact_count
+        assert proved is not None and proved.complete
+        assert proved.callsite_addr == view.discovery.instruction_addr
+        assert not proved.infeasible_edges  # Both edges of the two-visit loop execute.
+        before = traversal.census_work_units
+        assert _record(project, scope.chain, proved, resolver) is not None
+        assert traversal.census_work_units == before
+        project.loader.memory.store(view.discovery.instruction_addr, b"\x90")
+        assert prove_nested_boot_return_8616(project, scope.chain, resolver) is None
+        assert _record(project, scope.chain, proved, resolver) is None
 
 
 def test_spill_exit_never_chooses_an_unknown_branch():
