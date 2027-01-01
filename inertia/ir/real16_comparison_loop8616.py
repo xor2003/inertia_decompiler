@@ -215,12 +215,38 @@ class _CountedVisit8616:
         )
 
 
+def _project_comparison_8616(
+    ctx: domain._PathCensusContext8616, block: IRBlock, bits: edge._KbPathState8616,
+    effect: RepeatedComparisonEffect8616,
+) -> tuple[edge._KbPathState8616, list[int]]:
+    """Project an authenticated scalar comparison onto its unique fallthrough."""
+    encoded = ctx.machine_bytes.get(block.addr, b"")
+    ctx.work_units += 1 + len(block.successor_addrs)
+    if (not repeated_comparison_encoding_8616(encoded)
+            or block.successor_addrs != (block.addr + len(encoded),)):
+        return bits, []
+    ctx.work_units += len(bits.registers) + bits.memory.copy_work_units_8616()
+    remaining = ctx.work_limit - ctx.work_units
+    if remaining < 0:
+        return bits, []
+    allowance = [remaining]
+    exit_bits = edge._kb_repeat_exit_8616(
+        block, dict(bits.registers), bits.memory.copy(), allowance, None, effect,
+    )
+    ctx.work_units += remaining - allowance[0]
+    if exit_bits is None or allowance[0] < 0:
+        return bits, []
+    return exit_bits, list(block.successor_addrs)
+
+
 def _branch_successors(
     ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock, bits: edge._KbPathState8616,
     effect: RepeatedComparisonEffect8616 | None,
     reads: list[tuple[IRInstr, tuple[int, int] | None, int | None]] | None = None,
 ) -> tuple[edge._KbPathState8616, list[int]]:
     """Evaluate the bound block's typed control condition under the current visit state."""
+    if effect is not None:
+        return _project_comparison_8616(ctx, block, bits, effect)
     comparison_proved = True
 
     def repeat(block: IRBlock, regs: dict[str, int], mem: PathMemory8616, df: bool | None
@@ -229,9 +255,6 @@ def _branch_successors(
         encoded = ctx.machine_bytes.get(block.addr, b"")
         if not repeated_comparison_encoding_8616(encoded):
             return RepeatedStoreStatus8616.NOT_APPLICABLE
-        if effect is not None:
-            # Both projections describe the same visit to this read-only block.
-            return effect
         status, _ = domain._apply_repeated_comparison_8616(ctx, artifact, block, encoded, regs, mem, df)
         comparison_proved = isinstance(status, RepeatedComparisonEffect8616)
         return status

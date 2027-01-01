@@ -184,9 +184,12 @@ def test_two_exit_scan_keeps_only_witnessed_exit_state(limit: int, answer: int) 
 def test_witnessed_exit_keeps_external_bypass_and_disconnected_debt(bypass: bool) -> None:
     """Only blocks that lose all previously reachable paths can be excluded."""
     from types import SimpleNamespace
+
     from inertia.ir.core import IRBlock
     from inertia.ir.real16_comparison_loop8616 import (
-        ComparisonLoop8616, ComparisonLoopExit8616, ComparisonLoopReplay8616,
+        ComparisonLoop8616,
+        ComparisonLoopExit8616,
+        ComparisonLoopReplay8616,
     )
     from inertia.ir.real16_invocation_domain import _PathState8616
 
@@ -202,3 +205,43 @@ def test_witnessed_exit_keeps_external_bypass_and_disconnected_debt(bypass: bool
     assert replay.predecessor_exits(3, [2], exits) == {2: entry}
     assert replay.predecessor_exits(5, [2, 6], exits) == {6: other}
     assert ctx.work_units > 0
+
+
+@pytest.mark.parametrize("opcode", [0xa6, 0xae])
+@pytest.mark.parametrize("iterations", [0, 2])
+def test_scalar_repeat_projection_preserves_bits_without_a_second_row_walk(opcode, iterations):
+    """The scalar visit paid for native binding. Only transfer the proven register changes."""
+    from types import SimpleNamespace
+
+    from inertia.ir import real16_edge_feasibility8616 as edge
+    from inertia.ir.core import IRBlock, IRInstr
+    from inertia.ir.real16_comparison_loop8616 import _branch_successors
+
+    row = IRInstr("MOV", None, (), addr=100)
+    block = IRBlock(100, (row,) * 128, successor_addrs=(102,))
+    encoded = bytes((0xf3, opcode))
+    ctx = SimpleNamespace(machine_bytes={100: encoded}, work_units=0, work_limit=24)
+    seed = edge._kb_seed_state_8616({"cx": iterations, "di": 20, "si": 30, "ax": 9}, True)
+    entry = edge._KbPathState8616(seed.copy(), PathMemory8616())
+    effect = RepeatedComparisonEffect8616(
+        0, 18 if iterations else None, 28 if iterations and opcode == 0xa6 else None,
+        0x40 if iterations else None, iterations,
+    )
+    expected = edge._kb_block_exit_8616(
+        block, entry, lambda *_: False, stop_after=None, sink=None, budget=[1000], apply_repeat=lambda *_: effect,
+    )
+    result, successors = _branch_successors(ctx, None, block, entry, effect)
+    assert 0 < ctx.work_units <= ctx.work_limit
+    assert successors == [102]
+    assert result.registers == expected.registers and entry.registers == seed
+    assert result.memory == entry.memory and result.memory is not entry.memory
+    for bad in ((103,), (102, 104)):
+        _, successors = _branch_successors(ctx, None, replace(block, successor_addrs=bad), entry, effect)
+        assert successors == []
+    ctx.machine_bytes[100] = b"\x90\x90"
+    _, successors = _branch_successors(ctx, None, block, entry, effect)
+    assert successors == []
+    ctx.machine_bytes[100] = encoded
+    ctx.work_limit = ctx.work_units + 2
+    _, successors = _branch_successors(ctx, None, block, entry, effect)
+    assert not successors and ctx.work_units > ctx.work_limit

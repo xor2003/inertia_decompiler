@@ -1748,19 +1748,29 @@ def _kb_transfer_effect_8616(
 def _kb_repeat_exit_8616(
     block: IRBlock, registers: _KbRegs8616, memory: PathMemory8616,
     budget: object,
-    apply_repeat: object,
+    apply_repeat: Callable[[IRBlock, dict[str, int], PathMemory8616, bool | None], RepeatedStoreStatus8616 | RepeatedComparisonEffect8616] | None,
+    comparison: RepeatedComparisonEffect8616 | None = None,
 ) -> _KbPathState8616 | None:
-    """Consume an authenticated repeat while preserving unrelated known bits."""
+    """Consume a repeat or project the scalar visit's already bound comparison."""
     value: object
     name: object
-    if apply_repeat is None:
+    if comparison is None and apply_repeat is None:
         return None
-    known = _kb_known_registers_8616(registers)
-    status = apply_repeat(block, known, memory, direction_fact_8616(registers))
-    if status is RepeatedStoreStatus8616.NOT_APPLICABLE:
-        return None
-    budget[0] -= len(block.instrs) + 1
-    if status is RepeatedStoreStatus8616.REFUSED or budget[0] < 0:
+    remaining = cast(list[int], budget)
+    known: dict[str, int] | None = None
+    if comparison is not None:
+        # The caller already paid for the scalar effect and state copies.
+        # Count only the affected lanes. A zero count preserves every bit.
+        status = comparison
+        remaining[0] -= (3 + int(comparison.source is not None)) if comparison.iterations else 0
+    else:
+        assert apply_repeat is not None
+        known = cast(dict[str, int], _kb_known_registers_8616(registers))
+        status = apply_repeat(block, known, memory, direction_fact_8616(registers))
+        if status is RepeatedStoreStatus8616.NOT_APPLICABLE:
+            return None
+        remaining[0] -= len(block.instrs) + 1
+    if status is RepeatedStoreStatus8616.REFUSED or remaining[0] < 0:
         return _KbPathState8616({}, path_memory_tainted_8616())
     if isinstance(status, RepeatedComparisonEffect8616):
         if status.iterations:
@@ -1774,6 +1784,7 @@ def _kb_repeat_exit_8616(
                 mask | COMPARISON_FLAGS_8616, (prior & ~COMPARISON_FLAGS_8616) | status.flags,
             ), registers)
         return _KbPathState8616(registers, memory)
+    assert known is not None
     for name in ("cx", "di"):
         value = known.get(name)
         _kb_write_register_8616(name, 2, None if value is None else (0xFFFF, value), registers)
