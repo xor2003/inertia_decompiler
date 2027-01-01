@@ -6,7 +6,7 @@ Responsibility: bind one indirect ``jmp r16``/``jmp m16`` block terminal to
 the incoming near-CALL continuation held in the entry stack frame, using
 only decoded binary facts: a bounded forward dataflow over the closed
 block/edge census tracks the entry-frame top slot, the 16-bit GPR origin
-set, SP/BP entry-relative deltas, continuation-slot mutation, and path
+set, SP/BP entry-relative deltas, a fixed DS word, slot mutation and path
 poisons (intervening calls, CS/SS clobbers, unclassified effects). The
 proof is conditional on an independently supplied source-bound premise
 (``NearCallFramePremise8616``): the exact decoded near-CALL row and its
@@ -20,6 +20,11 @@ longer authenticated by its index, every candidate refuses; the proof
 never invents it and never accepts a bare kind marker. A proven terminal
 contributes no in-region edge, exactly like a decoded ``ret``; every
 other indirect terminal keeps its typed refusal.
+
+A word POP can carry the intact entry slot into direct DS memory.
+Only the identical non-wrapping DS span can consume that proof.
+At joins the offset must agree on every path. Unknown writes, other
+segments, address overrides and segment changes discard this carrier.
 
 Slot reasoning is byte-range and modular-16-bit aware: a store poisons
 the return word whenever any of its bytes overlaps ``SS:[entry+0:2)``,
@@ -37,29 +42,30 @@ into a return without the full provenance chain.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
+import typing
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol, cast
 
+import cython
 from capstone import CS_ERR_DETAIL, CsError
 
 from .frontend_capstone_block import DirectCapstoneBlock8616
 from .frontend_instruction_kinds import is_x86_16_call_mnemonic_8616
-import dataclasses
-import operator
-import builtins
-DecodedDirectCallsite8616 = typing.TypeVar("DecodedDirectCallsite8616")
-DecodedDirectCallsiteIndex8616 = typing.TypeVar("DecodedDirectCallsiteIndex8616")
 
 if TYPE_CHECKING:
     from .frontend_direct_callsite_index import (
         DecodedDirectCallsite8616,
         DecodedDirectCallsiteIndex8616,
     )
+else:
+    DecodedDirectCallsite8616 = typing.TypeVar("DecodedDirectCallsite8616")
+    DecodedDirectCallsiteIndex8616 = typing.TypeVar("DecodedDirectCallsiteIndex8616")
 
 __all__ = [
     "EntryTopSlotKind8616",
@@ -93,6 +99,7 @@ class NearReturnContinuationKind8616(StrEnum):
 
     REGISTER = "register"
     STACK_SLOT = "stack_slot"
+    DATA_SPILL = "data_spill"
 
 
 class NearReturnContinuationFailure8616(StrEnum):
@@ -477,7 +484,7 @@ class _DecodedInstructionBoundary8616(Protocol):
         """Return Capstone's canonical register name."""
         ...
 
-    def regs_access(self) -> object:
+    def regs_access(self) -> tuple[Sequence[int], Sequence[int]]:
         """Return registers read and written, including implicit effects."""
         ...
 
@@ -521,10 +528,10 @@ class _InsnFacts8616:
     """One decoded instruction reduced to the facts this proof consumes."""
 
     address: cython.longlong
-    mnemonic: object
-    operands: object
-    reads: object
-    writes: object
+    mnemonic: str
+    operands: tuple[_OperandBoundary8616, ...]
+    reads: tuple[str, ...]
+    writes: tuple[str, ...]
     decode_failed: cython.bint
     insn: _DecodedInstructionBoundary8616
 
@@ -537,14 +544,16 @@ class _PathState8616:
     holds the entry-frame top slot word. ``sp_delta``/``bp_delta`` are the
     entry-relative 16-bit deltas, ``None`` once uncomputable.
     ``slot_mutated`` records a possible write to the entry top slot before
-    it is consumed; ``poisons`` unions every path-level refusal reason.
+    it is consumed. ``poisons`` unions path-level refusals. ``data_offset``
+    identifies an intact word transferred into a fixed DS slot on every path.
     """
 
-    origins: object
+    origins: tuple[bool, ...]
     sp_delta: int | None
     bp_delta: int | None
     slot_mutated: cython.bint
-    poisons: object
+    poisons: frozenset[NearReturnContinuationFailure8616]
+    data_offset: int | None = None
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -557,12 +566,14 @@ class NearReturnContinuationRecord8616:
     failure: NearReturnContinuationFailure8616 | None
     kind: NearReturnContinuationKind8616 | None = None
     register: object = None
+    data_offset: int | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Serialize this record for diagnostics."""
         return {
             "block_addr": self.block_addr,
             "terminal_addr": self.terminal_addr,
+            **({"data_offset": self.data_offset} if self.data_offset is not None else {}),
             "verdict": self.verdict.value,
             "failure": None if self.failure is None else self.failure.value,
             "kind": None if self.kind is None else self.kind.value,
@@ -579,7 +590,7 @@ class NearReturnContinuationArtifact8616:
     must re-authenticate, so it is excluded from equality and the repr.
     """
 
-    records: object
+    records: tuple[NearReturnContinuationRecord8616, ...]
     raw_fact_count: cython.longlong
     normalized_fact_count: cython.longlong
     classified_fact_count: cython.longlong
@@ -625,8 +636,8 @@ class NearReturnContinuationArtifact8616:
 
 
 def _merge_states_8616(
-    left: object,
-    right: object,
+    left: _PathState8616 | None,
+    right: _PathState8616 | None,
 ) -> _PathState8616 | None:
     """Join two path states; continuation survives only on every path."""
     if left is None:
@@ -645,11 +656,12 @@ def _merge_states_8616(
         bp_delta=bp_delta,
         slot_mutated=left.slot_mutated or right.slot_mutated,
         poisons=left.poisons | right.poisons,
+        data_offset=left.data_offset if left.data_offset == right.data_offset else None,
     )
 
 
 @cython.ccall
-def _normalize_gpr_8616(name: object) -> object:
+def _normalize_gpr_8616(name: str) -> str:
     """Normalize 32-bit and byte register spellings to their 16-bit parent."""
     lowered = name.lower()
     return _GPR_ALIASES_8616.get(lowered, lowered)
@@ -672,7 +684,7 @@ def _poisoned_8616(
 
 
 @cython.ccall
-def _bounded_delta_8616(delta: object) -> int | None:
+def _bounded_delta_8616(delta: int | None) -> int | None:
     """Widen an unbounded entry-relative delta to unknown."""
     if delta is None or abs(delta) > _DELTA_BOUND_8616:
         return None
@@ -680,7 +692,7 @@ def _bounded_delta_8616(delta: object) -> int | None:
 
 
 @cython.ccall
-def _reg_name_8616(insn: _DecodedInstructionBoundary8616, register_id: cython.longlong) -> object:
+def _reg_name_8616(insn: _DecodedInstructionBoundary8616, register_id: cython.longlong) -> str:
     """Return one normalized register name or an empty marker."""
     try:
         name = insn.reg_name(register_id)
@@ -759,13 +771,13 @@ def _operand_size_override_8616(
 
 
 @cython.ccall
-def _slot_is_return_word_8616(slot: object) -> cython.bint:
+def _slot_is_return_word_8616(slot: int | None) -> cython.bint:
     """Return whether ``slot`` names exactly the entry return word."""
     return slot is not None and slot % _SLOT_MOD_8616 == 0
 
 
 @cython.ccall
-def _store_overlaps_return_word_8616(slot: object, width: object) -> cython.bint:
+def _store_overlaps_return_word_8616(slot: int | None, width: int | None) -> cython.bint:
     """Return whether a ``width``-byte store at ``slot`` may touch the word.
 
     The return word is the byte range ``{0, 1}`` in entry-relative,
@@ -1242,7 +1254,7 @@ def _step_mov_reg_dest_8616(
 @cython.ccall
 def _step_mov_8616(
     state: _PathState8616, facts: _InsnFacts8616,
-) -> object:
+) -> tuple[Mapping[str, bool], int | None, int | None, bool]:
     """Classify one ``mov``/``xchg``/``lea`` transfer.
 
     Returns ``(assigned, sp_delta, bp_delta, mutated)``; an unchanged
@@ -1418,7 +1430,7 @@ def _tracked_pointer_delta_8616(
     return None
 
 
-def _pointer_written_8616(facts: _InsnFacts8616, names: object) -> cython.bint:
+def _pointer_written_8616(facts: _InsnFacts8616, names: frozenset[str]) -> cython.bint:
     """Return whether the instruction writes any alias of ``names``."""
     return any(
         _normalize_gpr_8616(name) in names for name in iter(facts.writes)
@@ -1486,7 +1498,7 @@ def _segment_clobber_8616(
 
 
 @cython.ccall
-def _string_write_mnemonic_8616(mnemonic: object) -> cython.bint:
+def _string_write_mnemonic_8616(mnemonic: str) -> cython.bint:
     """Return whether a possibly REP-prefixed mnemonic writes string memory."""
     parts = mnemonic.split()
     base = parts[-1] if parts else mnemonic
@@ -1510,6 +1522,49 @@ def _control_refusal_8616(
     if mnemonic in _BRANCH_TERMINAL_MNEMONICS_8616 or mnemonic.startswith("j"):
         return None if terminal else NearReturnContinuationFailure8616.UNKNOWN_EFFECT_ON_PATH
     return None
+
+
+def _direct_data_offset_8616(
+    facts: _InsnFacts8616, operand: _OperandBoundary8616, width: int,
+) -> int | None:
+    """Require a fixed non-wrapping DS span with a decoded 16-bit addressing mode."""
+    if operand.type != 3 or _operand_width_8616(operand) != width or width <= 0:
+        return None
+    memory = operand.mem
+    if memory.base or memory.index or _effective_segment_8616(facts.insn, memory) != "ds":
+        return None
+    if _operand_size_override_8616(facts.insn) is None:
+        return None
+    if 0x67 in facts.insn.prefix or not 0 <= memory.disp <= 0x10000 - width:
+        return None
+    return memory.disp
+
+
+def _preserves_data_spill_8616(facts: _InsnFacts8616, offset: int) -> bool:
+    """Preserve only inert rows, GPR moves and provably disjoint DS writes."""
+    if facts.mnemonic == "nop":
+        return True
+    operands = facts.operands
+    if facts.mnemonic != "mov" or len(operands) != 2:
+        return False
+    dst = operands[0]
+    if dst.type == 1:
+        return _normalize_gpr_8616(_reg_name_8616(facts.insn, dst.reg)) in _GPR_INDEX_8616
+    width = _operand_width_8616(dst)
+    if width not in (1, 2, 4):
+        return False
+    other = _direct_data_offset_8616(facts, dst, width)
+    return other is not None and (other + width <= offset or offset + 2 <= other)
+
+
+def _data_spill_after_8616(state: _PathState8616, facts: _InsnFacts8616) -> int | None:
+    """A POP reads the intact incoming return word before writing its memory destination."""
+    if facts.mnemonic == "pop" and state.sp_delta == 0 and not state.slot_mutated:
+        operands = facts.operands
+        if len(operands) == 1 and _operand_size_override_8616(facts.insn) is False and _stack_item_width_8616(facts) == 2:
+            return _direct_data_offset_8616(facts, operands[0], 2)
+    offset = state.data_offset
+    return offset if offset is not None and _preserves_data_spill_8616(facts, offset) else None
 
 
 @cython.ccall
@@ -1564,6 +1619,7 @@ def _step_instruction_8616(
         bp_delta=bp_delta,
         slot_mutated=mutated,
         poisons=stack_state.poisons,
+        data_offset=_data_spill_after_8616(state, facts),
     )
 
 
@@ -1674,7 +1730,7 @@ def _block_facts_8616(block: object) -> tuple[_InsnFacts8616, ...]:
     instruction: object
     boundary = cast(_BlockBoundary8616, block)
     if isinstance(block, DirectCapstoneBlock8616):
-        instructions = tuple(block.instructions)
+        instructions = tuple(cast(Sequence[object], block.instructions))
     else:
         try:
             instructions = tuple(boundary.capstone.insns)
@@ -1705,7 +1761,7 @@ def _propagate_states_8616(
     blocks_by_addr: Mapping[cython.longlong, tuple[_InsnFacts8616, ...]],
     predecessors: Mapping[cython.longlong, tuple[cython.longlong, ...]],
     entry: cython.longlong,
-) -> object:
+) -> dict[int, _PathState8616] | None:
     """Run the bounded join fixpoint and return per-block entry states."""
     merged: object
     addr: object
@@ -1740,10 +1796,9 @@ def _propagate_states_8616(
 
 @cython.ccall
 def _reported_failure_8616(
-    poisons: object,
+    poisons: frozenset[NearReturnContinuationFailure8616],
 ) -> NearReturnContinuationFailure8616 | None:
     """Pick the deterministic representative of merged path poisons."""
-    reason: object
     for reason in _FAILURE_PRIORITY_8616:
         if reason in poisons:
             return reason
@@ -1788,9 +1843,9 @@ def _terminal_operand_width_8616(
 @cython.ccall
 def _evaluate_candidate_8616(
     block_addr: cython.longlong,
-    instructions: object,
+    instructions: Sequence[_InsnFacts8616],
     operand: _OperandBoundary8616,
-    state: object,
+    state: _PathState8616 | None,
 ) -> NearReturnContinuationRecord8616:
     """Decide one indirect terminal under its merged path state.
 
@@ -1843,6 +1898,11 @@ def _evaluate_candidate_8616(
             NearReturnContinuationKind8616.REGISTER if proven else None,
             name if proven else None,
         )
+    if state.data_offset is not None and state.data_offset == _direct_data_offset_8616(instructions[-1], operand, 2):
+        return NearReturnContinuationRecord8616(
+            block_addr, terminal_addr, NearReturnContinuationVerdict8616.PROVEN, None,
+            NearReturnContinuationKind8616.DATA_SPILL, data_offset=state.data_offset,
+        )
     slot = _stack_slot_8616(state, instructions[-1].insn, operand.mem)
     proven = _slot_is_return_word_8616(slot) and not state.slot_mutated
     return NearReturnContinuationRecord8616(
@@ -1888,16 +1948,15 @@ def _candidate_records_8616(
     facts_by_addr: Mapping[cython.longlong, tuple[_InsnFacts8616, ...]],
     predecessors: Mapping[cython.longlong, tuple[cython.longlong, ...]],
     entry: cython.longlong,
-) -> object:
+) -> list[NearReturnContinuationRecord8616]:
     """Evaluate every candidate block under the proven entry states."""
-    entry_states: object
     operand: object
     state: object
     addr: object
     facts: object
     entry_states = _propagate_states_8616(facts_by_addr, predecessors, entry)
     records: list[NearReturnContinuationRecord8616] = []
-    for addr, facts in sorted(tuple(candidates.items())):
+    for addr, facts in sorted(candidates.items()):
         if entry_states is None:
             records.append(
                 NearReturnContinuationRecord8616(
@@ -1963,7 +2022,7 @@ def prove_near_return_continuations_8616(
     for source, target in successor_edges:
         predecessor_lists.setdefault(target, []).append(source)
     predecessors = {
-        target: tuple(sorted(tuple(set(sources))))
+        target: tuple(sorted(set(sources)))
         for target, sources in builtins.iter(predecessor_lists.items())
     }
     candidates = {
@@ -1974,7 +2033,7 @@ def prove_near_return_continuations_8616(
     records: list[NearReturnContinuationRecord8616] = []
     premise_failure = _premise_failure_8616(premise, entry)
     if premise_failure is not None:
-        for addr, facts in sorted(tuple(candidates.items())):
+        for addr, facts in sorted(candidates.items()):
             records.append(
                 NearReturnContinuationRecord8616(
                     addr,

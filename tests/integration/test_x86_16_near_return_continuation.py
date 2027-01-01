@@ -875,19 +875,15 @@ _MZ_CALLER_CODE = (
     + b"\xc3"
 )
 _MZ_CALLEE_CODE = _POSITIVE
-_MZ_RANGES = (
-    LinearRange(_MZ_CALLER, len(_MZ_CALLER_CODE)),
-    LinearRange(_MZ_CALLEE, len(_MZ_CALLEE_CODE)),
-)
 
 
-def _mz_image() -> bytes:
+def _mz_image(callee_code: bytes) -> bytes:
     """Lay out the caller and callee islands inside one module image."""
     image = b""
     cursor = _MZ_BASE
     for address, code in (
         (_MZ_CALLER, _MZ_CALLER_CODE),
-        (_MZ_CALLEE, _MZ_CALLEE_CODE),
+        (_MZ_CALLEE, callee_code),
     ):
         assert address >= cursor
         image += bytes(address - cursor) + code
@@ -922,9 +918,9 @@ def _mz_boot_recompute(boot: object) -> object:
     )
 
 
-def _mz_world(tmp_path: Path) -> tuple[object, angr.Project]:
+def _mz_world(tmp_path: Path, callee_code: bytes = _MZ_CALLEE_CODE) -> tuple[object, angr.Project]:
     """Build the authentic ProgramBoot and project for the MZ fixture."""
-    image = _mz_image()
+    image = _mz_image(callee_code)
     mz = _mz_exe(image, _MZ_CALLER - _MZ_BASE)
     env = ProgramEnvironment(
         psp_segment=_MZ_SEGMENT - 0x10,
@@ -939,7 +935,8 @@ def _mz_world(tmp_path: Path) -> tuple[object, angr.Project]:
         fs=0,
         gs=0,
     )
-    boot = program_from_mz_bytes(mz, env, code_ranges=_MZ_RANGES)
+    ranges = (LinearRange(_MZ_CALLER, len(_MZ_CALLER_CODE)), LinearRange(_MZ_CALLEE, len(callee_code)))
+    boot = program_from_mz_bytes(mz, env, code_ranges=ranges)
     fixture = tmp_path / "near_return.exe"
     fixture.write_bytes(mz)
     project = _build_project(
@@ -990,13 +987,17 @@ def _mz_pending_callee(
     return resolved
 
 
-def test_scoped_callee_closure_under_bound_frame(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("code", "terminal"), [
+    (_POSITIVE, _MZ_JMP_HEAD),
+    (bytes.fromhex("8f060601 ff260601"), _MZ_CALLEE + 4),
+])
+def test_scoped_callee_closure_under_bound_frame(tmp_path: Path, code: bytes, terminal: int) -> None:
     """The caller-derived premise discharges RET only under its own entry."""
-    boot, project = _mz_world(tmp_path)
+    boot, project = _mz_world(tmp_path, code)
     try:
         artifact, boundary = _mz_pending_callee(project, boot)
         scope = edcp.entry_domain_invocation_premise_8616(
-            project, artifact, boundary, _MZ_JMP_HEAD
+            project, artifact, boundary, terminal
         )
         assert scope is not None and scope.complete
         view = nrcv.prove_scoped_near_return_continuation_view_8616(
@@ -1134,3 +1135,36 @@ def test_incomplete_view_ledger_cannot_authorize_projection(
         assert not coverage.complete_for(scope)
     finally:
         edcp.install_real16_invocation_source_8616(project, None)
+
+
+@pytest.mark.parametrize("middle", ["", "90", "b8abcd", "c7060401ffff", "c6060801ff", "7402eb00"])
+def test_direct_data_spill_transports_both_return_bytes(middle):
+    """A word popped into DS survives pure instructions and disjoint direct stores."""
+    code = bytes.fromhex("8f060601" + middle + "ff260601")
+    project = _project(code)
+    proof = _prove(project, code)
+    assert proof.complete
+    record, = proof.records
+    assert record.kind is _KIND.DATA_SPILL
+    assert record.data_offset == record.to_dict()["data_offset"] == 0x106
+    assert _mapped_boundary(project) is not None
+    assert _mapped_boundary(project, premise=None) is None
+
+
+@pytest.mark.parametrize("code", [
+    "8f060601 ff260701", "8f060601 26ff260601", "268f060601 ff260601",
+    "8f060601 c606070100 ff260601", "8f060601 c70605010000 ff260601",
+    "8f060601 8907 ff260601", "8f060601 268907 ff260601", "8f060601 8ed8 ff260601",
+    "8f060601 7405 c606060100 ff260601", "7404 8f060601 ff260601",
+    "8f060601 50 ff260601", "8f060601 aa ff260601", "8f06ffff ff26ffff",
+    "8f060601 67ff2506010000", "678f0506010000 ff260601", "8f060601 2eff260601",
+    "8f060601 e80100 ff260601", "8f060601 7407 c606060100 eb00 ff260601",
+    "668f060601 ff260601", "58 8f060601 ff260601", "8f060601 66ff260601",
+])
+def test_data_spill_requires_all_paths_same_segment_and_no_alias(code):
+    """Neither a possibly clobbered byte nor an absent carrier authorizes a return."""
+    data = bytes.fromhex(code)
+    project = _project(data)
+    proof = _prove(project, data)
+    assert proof.failure_count and not proof.complete
+    assert _mapped_boundary(project) is None

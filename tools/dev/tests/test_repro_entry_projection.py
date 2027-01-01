@@ -457,9 +457,11 @@ def test_summary_includes_nested_budget_site_only_for_work_refusal():
     assert probe.census_summary([replace(row, failure=None)])["first_exhaustion"] is None
 
 
-@pytest.mark.parametrize(("code", "proven"), [("5b ffe3", True), ("8f060601 ff260601", False)])
-def test_boot_continuation_isolates_native_return_form(monkeypatch, code, proven):
-    """A popped register can prove a return. A DS spill still needs a memory proof."""
+@pytest.mark.parametrize(("code", "offset", "proven"), [
+    ("5b ffe3", 1, True), ("8f060601 ff260601", 4, True), ("8f060601 8907 ff260601", 6, False),
+])
+def test_boot_continuation_isolates_native_return_form(monkeypatch, code, offset, proven):
+    """An intact spill can prove a return. An indirect store may destroy it."""
     from inertia.frontend.x86_16.frontend_near_return_continuation import NearReturnContinuationFailure8616
     from tests.ir.test_raw_boot_call_prefix import HEAD, PREFIX_CALL, _install, _prefix_world
 
@@ -470,7 +472,7 @@ def test_boot_continuation_isolates_native_return_form(monkeypatch, code, proven
     assert evidence["raw_fact_count"] == evidence["normalized_fact_count"] == evidence["classified_fact_count"] == 1
     assert (evidence["materialized_count"], evidence["failure_count"]) == (int(proven), int(not proven))
     record, = evidence["records"]
-    assert record["terminal_addr"] == 0x1040 + (1 if proven else 4)
+    assert record["terminal_addr"] == 0x1040 + offset
     assert record["failure"] == (None if proven else NearReturnContinuationFailure8616.MEMORY_FORM_UNPROVED.value)
     assert probe.boot_call(project, HEAD, PREFIX_CALL, 0x1080, continuation=True) == (probe.BootCallStatus.EDGE_MISMATCH, None)
 
