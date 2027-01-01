@@ -62,7 +62,7 @@ def _consumed_interrupt_sites(scope: Real16InvocationDomain8616) -> set[int]:
     if not isinstance(chain, Real16CallChainLink8616) or not scope.service_consumptions:
         return set()
     sites = {receipt.callsite_addr for receipt in scope.service_consumptions}
-    blocks = cast(tuple[IRBlock, ...], chain.callee_artifact.blocks)
+    blocks = chain.callee_artifact.blocks
     return {
         row.addr for block in blocks if block.addr in cast(Container[int], scope.path_block_addrs)
         for row in block.instrs if row.op == "CALL" and type(row.addr) is int
@@ -148,7 +148,7 @@ def _descend(
 ) -> Real16CallChainLink8616 | None:
     """Match a single native CALL, its indexed target and its authenticated parent state."""
     site = parent.callsite_addr
-    pairs = [(block, row) for block in cast(tuple[IRBlock, ...], body.blocks) for row in block.instrs
+    pairs = [(block, row) for block in body.blocks for row in block.instrs
              if row.addr == site and row.op == "CALL"]
     if len(pairs) != 1 or owner.direct_evidence_deadline_expired_8616(project):
         return None
@@ -206,7 +206,7 @@ def _derive(
 
 def _single_return(body: IRFunctionArtifact) -> int | None:
     """Require a unique near return before requesting its reachability proof."""
-    sites = [row.addr for block in cast(tuple[IRBlock, ...], body.blocks) for row in block.instrs if row.op == "RET"]
+    sites = [row.addr for block in body.blocks for row in block.instrs if row.op == "RET"]
     return sites[0] if len(sites) == 1 and type(sites[0]) is int else None
 
 
@@ -231,7 +231,7 @@ def _child_record(
 ) -> EntryDomainCallPreservation8616 | None:
     """Construct the caller prefix only after the child binding checked its native bytes."""
     body, boundary = link.callee_artifact, link.callee_boundary
-    pairs = [(b, i) for b in cast(tuple[IRBlock, ...], body.blocks) for i in b.instrs
+    pairs = [(b, i) for b in body.blocks for i in b.instrs
              if i.addr == site and i.op == "CALL"]
     if len(pairs) != 1:
         return None
@@ -283,7 +283,7 @@ def _child_record(
 
 def _child_return_sites(body: IRFunctionArtifact) -> tuple[int, ...]:
     """Schedule native exits by CFG distance, without treating proximity as evidence."""
-    blocks = {block.addr: block for block in cast(tuple[IRBlock, ...], body.blocks)}
+    blocks = {block.addr: block for block in body.blocks}
     pending = deque([body.function_addr])
     seen: set[int] = set()
     sites: list[int] = []
@@ -346,7 +346,7 @@ def _return_suffix(
     body: IRFunctionArtifact, target: int,
 ) -> tuple[int, ...]:
     """Visit dominating call blocks in entry order. The census still proves each invocation."""
-    blocks = {block.addr: block for block in cast(tuple[IRBlock, ...], body.blocks)}
+    blocks = {block.addr: block for block in body.blocks}
     ends = [block for block in blocks.values() if any(row.addr == target for row in block.instrs)]
     if len(ends) != 1:
         return ()
@@ -608,7 +608,7 @@ def boot_return_record_8616(
 
 def first_linear_call_8616(body: IRFunctionArtifact, target: int) -> int | None:
     """Locate a prior ordinary call before any fork, solely to schedule proof."""
-    blocks = cast(tuple[IRBlock, ...], body.blocks)
+    blocks = body.blocks
     by_address = {block.addr: block for block in blocks}
     if len(by_address) != len(blocks):
         return None
@@ -634,6 +634,30 @@ def _first_linear_call_8616(
     return None
 
 
+def _has_return_candidate_8616(
+    project: object, source: Real16InvocationSource8616, boundary: ExactFunctionRangeBoundary8616, site: int,
+) -> bool:
+    """Schedule another speculative call only for an indexed body with one native RET.
+
+    This is a demand filter. The full proof still binds the caller, scoped
+    callee, child calls and services. Missing inventory leaves demand to
+    the ordinary caller census.
+    """
+    if owner.direct_evidence_deadline_expired_8616(project):
+        return False
+    decoded = owner._decoded_entry_for_callsite_8616(
+        source.callsite_index, boundary, owner._decoded_instruction_map_8616(boundary), site,
+        cast(DirectCallTargetResolver8616, owner._premise_target_resolver_8616(project)),
+    )
+    if decoded is None:
+        return False
+    bounds = owner._exact_boundary_for_8616(project, decoded.target_addr)
+    if bounds is None or owner.direct_evidence_deadline_expired_8616(project):
+        return False
+    callee = real16_native_census_import_8616(project, bounds)
+    return callee is not None and _single_return(callee) is not None
+
+
 def prepare_boot_prefix_8616(
     project: object, source: Real16InvocationSource8616, body: IRFunctionArtifact,
     boundary: ExactFunctionRangeBoundary8616, target: int,
@@ -649,6 +673,8 @@ def prepare_boot_prefix_8616(
     records: tuple[EntryDomainCallPreservation8616, ...] = ()
     for site in _mandatory_boot_prefix_8616(body, target, first, allowed):
         if site not in allowed:
+            break
+        if first is None and records and not _has_return_candidate_8616(project, source, boundary, site):
             break
         record = boot_return_record_8616(project, source, body, boundary, site, records)
         if record is None or record.failure is not None:
@@ -680,10 +706,6 @@ def _mandatory_boot_prefix_8616(
         )
         if occurrences != len(prior):
             return ()
-        # Without a linear entry, seed only the first dominator. A
-        # speculative later census can exhaust its budget before the
-        # query can request the next missing boundary itself.
-        return prior[:1]
     return prior
 
 
@@ -754,7 +776,7 @@ class BootCallCensus8616:
         """Require exact census membership and a unique first call on the mandatory path."""
         if site == self.target or self._blocks.keys() != scope:
             return None
-        blocks = cast(tuple[IRBlock, ...], body.blocks)
+        blocks = body.blocks
         by_address = {block.addr: block for block in blocks}
         if len(by_address) != len(blocks) or any(
             by_address.get(key) is not block for key, block in self._blocks.items()

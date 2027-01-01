@@ -71,7 +71,7 @@ def _recompute(boot: object) -> object:
     return program_from_mz_bytes(boot.source, boot.environment, code_ranges=boot.image.code_ranges)
 
 
-def _prefix_world(*, second_call: bool = False, returns: bool = True, nested: bool = False) -> tuple:
+def _prefix_world(*, second_call: bool = False, returns: bool = True, nested: bool = False, joined: bool = False) -> tuple:
     """Retain genuine bytes, frontend census and raw native IR.
 
     ``eb 1e`` at the head jumps to the prior CALL at ``0x1020``; that
@@ -83,11 +83,16 @@ def _prefix_world(*, second_call: bool = False, returns: bool = True, nested: bo
 
     image = bytearray(b"\x90" * 0x81)
     image[:2] = bytes.fromhex("eb1e")
+    if joined:
+        image[:6] = bytes.fromhex("7402 eb00 eb1a")
     image[0x10:0x14] = bytes.fromhex("e86d00c3")
     prefix = bytes.fromhex("e81d00 e81a00 ebe8" if second_call else "e81d00 ebeb")
     image[0x20:0x20 + len(prefix)] = prefix
     head_end = PREFIX_CALL + len(prefix)
     image[0x40] = 0xC3 if returns else 0xF4
+    if not returns:
+        # A resumed HLT must not fall through the padding into the unrelated RET at 0x1080.
+        image[0x41:0x43] = bytes.fromhex("ebfd")
     if nested:
         image[0x40:0x45] = bytes.fromhex("90e83c00c3")
     image[0x80] = 0xC3
@@ -819,6 +824,7 @@ def test_prepare_boot_prefix_demands_only_proven_preceding_calls(
                         lambda _boot: SimpleNamespace(environment=environment, entry_linear=head.addr))
     monkeypatch.setattr(real16_boot_return, "startup_policy", lambda outer: object() if outer is environment else None)
     monkeypatch.setattr(real16_boot_return, "boot_return_record_8616", request)
+    monkeypatch.setattr(real16_boot_return, "_has_return_candidate_8616", lambda *_: False)
 
     prepared = real16_boot_return.prepare_boot_prefix_8616(project, source, body, boundary, query.addr)
 
@@ -957,3 +963,26 @@ def test_settled_boot_return_record_is_withdrawn_by_a_changed_byte(
         if changed == "callee":
             # The RET of the callee is gone: the ordinary proof refuses.
             assert again is None
+
+
+def test_prepare_boot_prefix_extends_join_through_known_single_returns(monkeypatch):
+    """A later mandatory CALL after a join still needs a unique native return candidate."""
+    from inertia.ir import real16_boot_return as returns_owner
+
+    project, boundary, body, boot = _prefix_world(second_call=True, joined=True)
+    source = _install(monkeypatch, project, boundary, boot)
+    monkeypatch.setattr(returns_owner, "startup_policy", lambda _environment: object())
+    assert returns_owner.first_linear_call_8616(body, CALLSITE) is None
+    prepared = returns_owner.prepare_boot_prefix_8616(project, source, body, boundary, CALLSITE)
+    assert tuple(record.callsite_addr for record in prepared) == (PREFIX_CALL, PREFIX_CALL + 3)
+
+
+@pytest.mark.parametrize("returns", [True, False])
+def test_prepare_boot_prefix_checks_live_return_inventory(monkeypatch, returns):
+    """A missing callsite or a HLT leaf must not trigger speculative prefix expansion."""
+    from inertia.ir import real16_boot_return as returns_owner
+
+    project, boundary, _, boot = _prefix_world(returns=returns, joined=True)
+    source = _install(monkeypatch, project, boundary, boot)
+    assert returns_owner._has_return_candidate_8616(project, source, boundary, PREFIX_CALL) is returns
+    assert not returns_owner._has_return_candidate_8616(project, source, boundary, PREFIX_CALL + 1)
