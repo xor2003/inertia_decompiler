@@ -8,6 +8,18 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP173 (ce7fe8e8b, 9f4136022) closes the GP172 record question.
+boot_return_record_8616 now retains the 0x1630 return domain for
+0x12a2 with its two authenticated predecessors. Reproduce with the
+GP148 arguments below, replacing -m tools.dev.repro_entry_projection
+with .cache/agent-tool-output/cov-1224/gp173/typed/direct.py and
+setting PYTHONPATH to the repo root. The regular --boot-return
+probe checks the domain alone. See the GP173 plan entry for tests.
+Next measure the GP149 mandatory prefix and _has_return_candidate_8616
+at 0x12a2 before scheduling additional calls. A standalone positive
+record leaves 5355 shared units. Preserve the HLT and missing-site
+negative controls and check total work before extending demand.
+
 GP172 (756be281e, master) supersedes the GP171 terminal refusal.
 The same GP148 command below proves the 0x14a6 return at 0x1630
 (11697/20000 local, 107325/128000 shared). See the GP172 plan entry

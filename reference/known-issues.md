@@ -13179,3 +13179,9 @@ in real16_boot_return before attributing the gap to its native RET filter.
 Require managed replay without exhaustion and strict DOS acceptance.
 GP172 strict still reports call_preservation_unproved and
 terminal_jump_selector_window_unproved. See the plan for controls.
+
+GP173 update to the GP172 issue. The isolated 0x12a2 record now
+succeeds with the exact boot prefix and 122645/128000 shared work.
+GP149 still exhausts local work at 0x12b3. Measure prefix selection
+before attributing that refusal to a missing record. The strict DOS
+blockers remain unchanged.

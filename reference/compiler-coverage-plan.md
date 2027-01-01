@@ -89,6 +89,44 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP173 Consume a caller-bound spill return, 1 January 2027
+
+GP172 proved a return but the call preservation collector reported
+entry_domain_call_callee_unresolved. The retained route required a raw
+RET. Demanding fresh discovery again at this point also exhausted shared
+work (122645 to 128001/128000). Use the same GP148 input as GP172,
+then check real16_boot_return._record(project, link, domain, resolver)
+in that traversal. The ordinary --boot-return status alone stops early.
+
+Bind the exact parent and decoded CALL to the retained spill candidate.
+Revalidate the projected return, underlying bytes, seed and scope through
+the existing scoped view before asking for closure. The raw JMP and the
+universal route stay unchanged. The two small fixtures went from missing
+records to complete records. Repeated work dropped from 1276 and 3396
+units respectively to zero. Mutated terminal bytes must still refuse in
+the same traversal.
+
+Installed ce7fe8e8b returned a complete record in 51.89 s with
+boot_return_record_8616(project, source, body, boundary, site, prior)
+in place of the GP148 manual descent. Its closure retains the 0x1630
+domain with shared work still 122645/128000. GP149 remains census_missing
+(20154/20000, 88132 shared at 0x12b3, 3049/3049/3049/3048/1).
+Conditional full_program matched 255/255. RET 254, STORE 2 and BRANCH 1
+all failed comparison. The helper matched 16/16 and both functions
+remained byte identical to GP172, including the three scalar calls.
+9f4136022 narrows the discovery type and declares the closure result.
+The same record probe passed in 46.85 s with unchanged work. Scoped
+lint-iteration was clean. Standalone ty still reports 148 findings in
+entry_domain_call_preservation.py. Both native cohorts passed 207 selected
+tests plus 10 installed spill tests (one dependency warning).
+No full quality or pipeline gate is claimed. Evidence in
+.cache/agent-tool-output/cov-1224/gp173/{,typed/} and .cache/gp173*-dos.
+The final DOS rerun reproduced both conditional results and controls.
+Both suite modes exited 1. Strict decompile_failed still reports
+terminal_jump_selector_window_unproved and call_preservation_unproved.
+No strict function or cell acceptance. Observed 12:38:59 to 13:07:39
+CET (28m40s including build, test and replay waits, some overlapping).
+
 ### GP172 Scoped replay of a saved return address, 1 January 2027
 
 Use the GP148 probe on GP141f DENSW.EXE and its launch receipt with
