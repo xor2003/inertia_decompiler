@@ -2293,7 +2293,9 @@ def _changed_entry_8616(
             return None
     incoming = exits if guarded is None else guarded.incoming(addr, predecessors, exits)
     entry = _kb_ready_entry_8616(predecessors, incoming, seed if addr == head else None)
-    if entry is None or (entries.get(addr) == entry and addr in exits):
+    # A discarded terminal has an entry but deliberately has no exit.
+    # Every other recorded entry has completed its transfer synchronously.
+    if entry is None or entries.get(addr) == entry:
         return None
     return entry
 
@@ -2320,6 +2322,8 @@ def _kb_fixpoint_8616(
     retained_terminal: dict[int, _BranchTransferObservation8616] | None = None,
     repeat_consult_noop: Callable[[IRBlock], bool] | None = None,
     load_reader_readonly: Callable[[], bool] | None = None,
+    terminal_call_noop: Callable[[IRInstr], bool] | None = None,
+    call_cut: Real16CallCutRequest8616 | None = None,
 ) -> _KbFixpointResult8616 | None:
     """Iterate the must-meet transfer to convergence, or ``None``.
 
@@ -2334,17 +2338,16 @@ def _kb_fixpoint_8616(
     order = cast(Sequence[int] | None, invocation_transfer_order_8616(dangerous, transfer_order))
     if order is None:
         return None
-    if branch_snapshots is not None:
-        initial = _kb_entry_chain_scope_8616(
-            blocks_by_addr, dangerous, predecessor_map, head_addr,
-            call_block_addr, callsite_addr, seed_state, apply_service,
-            read_load, deadline, budget, infeasible_edges,
-            enabled=iteration_limit > 1,
-        )
-        if initial is None:
-            return None
-        dangerous, infeasible_edges = initial
-        order = tuple(addr for addr in iter(order) if addr in dangerous)
+    initial = _kb_entry_chain_scope_8616(
+        blocks_by_addr, dangerous, predecessor_map, head_addr,
+        call_block_addr, callsite_addr, seed_state, apply_service,
+        read_load, deadline, budget, infeasible_edges,
+        enabled=branch_snapshots is not None and iteration_limit > 1,
+    )
+    if initial is None:
+        return None
+    dangerous, infeasible_edges = initial
+    order = tuple(addr for addr in iter(order) if addr in dangerous) if branch_snapshots is not None else order
     entries: dict[cython.longlong, _KbPathState8616] = {}
     exits: dict[cython.longlong, _KbPathState8616] = {}
     # For pure transfers, withhold every edge until its predecessor can take it.
@@ -2373,6 +2376,16 @@ def _kb_fixpoint_8616(
             if entry is None:
                 continue
             entries[addr] = entry
+            if addr == call_block_addr and _snapshot_terminal_exemption_8616(
+                blocks_by_addr[addr], call_block_addr, callsite_addr, terminal_call_noop, call_cut,
+                discard_exit_in=dangerous, repeat_noop=repeat_consult_noop,
+                load_reader_readonly=load_reader_readonly, has_reader=read_load is not None,
+            ) is not None:
+                # Keep the actual entry for reachability and final replay.
+                # No in-scope edge can consume an exit or withhold a branch.
+                budget[0] -= 1 + len(blocks_by_addr[addr].successor_addrs)
+                changed = True
+                continue
             sink = _fixpoint_branch_sink_8616(
                 blocks_by_addr[addr], budget, transfers, retained_terminal, repeat_consult_noop,
             )
@@ -2459,8 +2472,16 @@ def _snapshot_terminal_exemption_8616(
     block: IRBlock, call_block_addr: cython.longlong, callsite_addr: cython.longlong,
     terminal_call_noop: Callable[[IRInstr], bool] | None,
     call_cut: Real16CallCutRequest8616 | None,
+    discard_exit_in: Collection[int] | None = None,
+    repeat_noop: Callable[[IRBlock], bool] | None = None,
+    load_reader_readonly: Callable[[], bool] | None = None,
+    has_reader: bool = True,
 ) -> IRInstr | None:
-    """Select one inert last CALL without losing a requested pre-CALL cut."""
+    """Exempt one inert last CALL while preserving requested pre-CALL cuts.
+
+    Discard a whole transfer only for an unobserved sink in the current
+    scope. Ordinary snapshot replay has a separate row observability check.
+    """
     if (terminal_call_noop is None or operator.ne(block.addr, call_block_addr)
             or type(block.instrs) is not tuple or not block.instrs):
         return None
@@ -2470,6 +2491,15 @@ def _snapshot_terminal_exemption_8616(
         return None
     if call_cut is not None and call_cut.block is block:
         return None
+    if discard_exit_in is not None:
+        if repeat_noop is None or not repeat_noop(block):
+            return None
+        for successor in block.successor_addrs:
+            if successor in discard_exit_in:
+                return None
+        observed_loads = has_reader and not (load_reader_readonly is not None and load_reader_readonly())
+        if _kb_snapshot_observed_8616(block, has_load_hook=observed_loads, exempt_call=instruction):
+            return None
     return instruction if terminal_call_noop(instruction) else None
 
 
@@ -2889,6 +2919,7 @@ def invocation_feasible_scope_8616(
             schedule_executable=branch_snapshot_replay is BranchSnapshotReplay8616.EXECUTABLE_EDGES,
             load_reader_readonly=load_reader_readonly,
             repeat_consult_noop=repeat_consult_noop,
+            terminal_call_noop=terminal_call_noop, call_cut=call_cut,
         )
         if completed is None:
             return publication.finish(live, dead, evaluated, bool(dead))

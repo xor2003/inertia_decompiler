@@ -665,3 +665,56 @@ def test_rebound_native_keeps_generic_work_on_real_census(
     # every ledger closed identically to an ordinary complete census.
     assert all(r[0] is None for r in receipts)
     assert all(r[2] == receipts[0][2] for r in receipts)
+
+
+@pytest.mark.parametrize("backedge", [False, True])
+def test_terminal_exit_requires_a_consumer_or_observable_consult(backedge: bool) -> None:
+    """A discarded exit cannot justify skipping a loop-carried state or a requested cut."""
+    from dataclasses import replace
+
+    body = _artifact()
+    terminal = body.blocks[-1]
+    prefix = _pure(29, rows=1).instrs * 128
+    terminal = replace(terminal, instrs=prefix + terminal.instrs, successor_addrs=(0,) if backedge else (40,))
+    body = replace(body, blocks=(*body.blocks[:-1], terminal))
+    baseline = _feasible(artifact=body, apply_repeat=_recording_repeat([]))
+    consulted = []
+    result = _feasible(
+        artifact=body, apply_repeat=_recording_repeat(consulted),
+        repeat_consult_noop=lambda _block: True, terminal_call_noop=lambda _row: True,
+    )
+    _same_result(baseline, result)
+    assert result.converged
+    if backedge:
+        assert 30 in consulted
+    else:
+        assert 30 not in consulted
+        assert _feasible(
+            artifact=body, apply_repeat=_recording_repeat([]),
+            repeat_consult_noop=lambda _block: True, terminal_call_noop=lambda _row: True,
+            work=100,
+        ).converged
+
+
+@pytest.mark.parametrize("readonly", [False, True])
+def test_terminal_exit_preserves_observable_loads(readonly: bool) -> None:
+    """Even an unused exit must run a LOAD reader without the read-only contract."""
+    from dataclasses import replace
+
+    body = _artifact()
+    terminal = body.blocks[-1]
+    terminal = replace(terminal, instrs=_load_block(27).instrs + terminal.instrs)
+    body = replace(body, blocks=(*body.blocks[:-1], terminal))
+    reads = []
+
+    def read_load(row, _span, _memory):
+        reads.append(row.addr)
+        return 7
+
+    result = _feasible(
+        artifact=body, read_load=read_load, load_reader_readonly=lambda: readonly,
+        apply_repeat=_recording_repeat([]), repeat_consult_noop=lambda _block: True,
+        terminal_call_noop=lambda _row: True,
+    )
+    assert result.converged
+    assert (27 in reads) is not readonly
