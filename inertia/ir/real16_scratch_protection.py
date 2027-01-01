@@ -5,19 +5,21 @@ Owns typed Value, Address, Condition, instruction facts, and lossless normalizat
 Do not perform alias-state ownership, widening, lowering/materialization, structuring, rewrite, postprocess, or CLI/reporting work here
 """
 from __future__ import annotations
-import typing
-import cython
 
-import time
-from collections.abc import Callable, Iterable, Iterator, Mapping, Set
-from dataclasses import dataclass
-from enum import Enum
-from typing import Protocol
-
-from .real16_persistent_bytes8616 import PersistentBytes8616, canonical_known_root_8616
 import dataclasses
 import operator
-Budget = typing.TypeVar("Budget")
+import time
+import typing
+from collections.abc import Callable, Iterable, Iterator, Mapping, Set
+from enum import Enum
+from itertools import chain
+from typing import Protocol
+
+import cython
+
+from .real16_persistent_bytes8616 import PersistentBytes8616, canonical_known_root_8616
+
+Budget = typing.TypeVar("Budget", bound="ScratchProtectionBudget8616")
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -82,7 +84,7 @@ def select_caller_intervals_8616(
     complete_present = False
     envelope_low = None
     envelope_high = 0
-    for span in spans:
+    for span in typing.cast(Iterable[tuple[int, int]], spans):
         budget.work_units += 1
         if time.monotonic() > budget.deadline or charge(budget):
             return CallerIntervalSelection8616(CallerIntervalSelectionStatus8616.REFUSED)
@@ -161,7 +163,7 @@ def written_address_envelope_8616(
         return None
     if count * 2 < manifest_size:
         return _written_key_envelope_8616(
-            budget, (address for written in iter((known, unknown)) for address in iter(written)), None, charge,
+            budget, chain(known, typing.cast(set[int], unknown)), None, charge,
         )
     if not isinstance(known, PersistentBytes8616) or (len(unknown) + 1) * 2 >= manifest_size:
         return None
@@ -169,12 +171,18 @@ def written_address_envelope_8616(
     if time.monotonic() > budget.deadline or charge(budget):
         return None
     envelope = known.address_envelope_8616()
+    # A joined native root can lack cached bounds. Scan its exact keys
+    # only when that costs less than one pass over the fetched spans.
+    if envelope is None and count < manifest_size:
+        return _written_key_envelope_8616(
+            budget, chain(known, typing.cast(set[int], unknown)), None, charge,
+        )
     if type(envelope) is not tuple or len(envelope) != 2:
         return None
     low, high = envelope
     if type(low) is not int or type(high) is not int:
         return None
-    return _written_key_envelope_8616(budget, unknown, (low, high), charge)
+    return _written_key_envelope_8616(budget, typing.cast(set[int], unknown), (low, high), charge)
 
 
 class FetchedCodeSpans8616(Set[tuple[int, int]]):

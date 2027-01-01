@@ -5080,7 +5080,7 @@ class _RawCalleeRoute8616(StrEnum):
 @cython.ccall
 def _scoped_callee_boundary_8616(
     project: object, callee_addr: cython.longlong, callsite: DecodedDirectCallsite8616,
-    *, caller_scope: Real16InvocationDomain8616 | None = None,
+    *, caller_scope: Real16InvocationDomain8616 | None = None, live_selector: int | None = None,
 ) -> ExactFunctionRangeBoundary8616 | None:
     """Keep explicit bounds, or decode a return under this exact native CALL.
 
@@ -5089,7 +5089,8 @@ def _scoped_callee_boundary_8616(
     does, without publishing its conditional body or overriding owned bounds.
     An independently authenticated caller prefix may also supply one indirect
     decoding assumption. A bounded CS dispatch can instead list each case
-    under that selector. Both forms retain the pending transfer for IR proof.
+    under that selector. A live selector supplies only a decoding window.
+    All forms retain the pending transfer for IR proof.
     """
     boundary: object
     discovery: object
@@ -5106,18 +5107,22 @@ def _scoped_callee_boundary_8616(
     if premise is None:
         return None
     boundary = mapped_entry_function_boundary_8616(project, callee_addr, premise=premise)
-    if boundary is not None or caller_scope is None:
+    if boundary is not None or (caller_scope is None and live_selector is None):
         return boundary
     from .invocation_indirect_target import discover_invocation_indirect_target_8616
 
-    discovery = discover_invocation_indirect_target_8616(caller_scope, callsite)
+    discovery = None
+    if caller_scope is not None:
+        discovery = discover_invocation_indirect_target_8616(caller_scope, callsite)
     if discovery is None:
         from inertia.frontend.x86_16.frontend_switch_inventory import mapped_switch_edges_8616
 
-        if (caller_scope.project is not project or caller_scope.callsite_addr != callsite.callsite_addr
-                or not caller_scope.complete):
-            return None
-        edges = mapped_switch_edges_8616(project, callee_addr, dict(caller_scope.callsite_call_state).get("cs"))
+        if caller_scope is not None:
+            if (caller_scope.project is not project or caller_scope.callsite_addr != callsite.callsite_addr
+                    or not caller_scope.complete):
+                return None
+            live_selector = dict(caller_scope.callsite_call_state).get("cs")
+        edges = mapped_switch_edges_8616(project, callee_addr, live_selector)
         if not edges:
             return None
         return mapped_entry_function_boundary_8616(

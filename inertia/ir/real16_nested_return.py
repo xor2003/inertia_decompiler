@@ -16,6 +16,7 @@ from inertia.frontend.x86_16.frontend_direct_callsite_index import (
 )
 from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
 from inertia.frontend.x86_16.frontend_near_return_continuation import NearReturnContinuationArtifact8616
+from inertia.frontend.x86_16.frontend_switch_inventory import SwitchInventory8616, collect_switch_inventory_8616
 
 from . import entry_domain_call_preservation as preservation
 from . import real16_invocation_domain as domain
@@ -492,8 +493,93 @@ def _live_boot_target_8616(
     return record
 
 
-def _live_leaf_control_bound_8616(ctx: domain._PathCensusContext8616, body: IRFunctionArtifact) -> bool:
-    """Bind pending relative jumps to the live CS only across a CS-preserving leaf."""
+def _live_inventory_8616(
+    ctx: domain._PathCensusContext8616, boundary: ExactFunctionRangeBoundary8616, body: IRFunctionArtifact,
+) -> SwitchInventory8616 | None:
+    """Require the same guarded conditional inventory and pending native dispatch."""
+    from .declared_switch_dispatch import _pending_control
+
+    head = boundary.addr
+    inventory = collect_switch_inventory_8616(
+        ctx.project, entry=head, selector=ctx.selector, region_start=head, region_end=head + boundary.size,
+    )
+    guard = inventory.guard
+    if (inventory.failure is not None or guard is None
+            or inventory.inventory.conditional_edges != boundary.conditional_edges
+            or set(inventory.inventory.successor_edges) != set(boundary.successor_edges)
+            or _pending_control(body, guard) is None):
+        return None
+    incoming = tuple(b.addr for b in body.blocks if guard.dispatch_addr in b.successor_addrs)
+    if head == guard.dispatch_addr or incoming != (guard.guard_addr,):
+        return None
+    return inventory
+
+
+def _live_switch_failure_8616(
+    ctx: domain._PathCensusContext8616, body: IRFunctionArtifact, inventory: SwitchInventory8616,
+    exits: dict[int, domain._PathState8616],
+) -> domain.Real16InvocationFailure8616 | None:
+    """Replay every guarded index on the actual joined memory before exporting any exit."""
+    from . import invocation_indirect_target as indirect
+    from .declared_switch_dispatch import _evaluate_indices
+
+    guard = inventory.guard
+    if guard is None or guard.guard_addr not in exits:
+        return domain.Real16InvocationFailure8616.COVERAGE_UNBOUND
+    state = exits[guard.guard_addr]
+    if state.registers.get("cs") != ctx.selector:
+        return domain.Real16InvocationFailure8616.CS_PATH_UNPROVEN
+    block = next(b for b in body.blocks if b.addr == guard.dispatch_addr)
+    initial = ctx.initial_memory
+    table = inventory.table_addr
+    if initial is None or table is None or state.memory.tainted:
+        return domain.Real16InvocationFailure8616.CS_PATH_UNPROVEN
+    from .real16_path_memory8616 import _path_byte_8616
+
+    ctx.work_units += 2 * len(inventory.words) + len(block.instrs)
+    limit = domain._census_resource_failure_8616(ctx)
+    if limit is not None:
+        return limit
+    for index, word in enumerate(inventory.words):
+        addr = table + 2 * index
+        if (_path_byte_8616(addr, state.memory, initial) != (word & 0xff)
+                or _path_byte_8616(addr + 1, state.memory, initial) != (word >> 8)):
+            return domain.Real16InvocationFailure8616.CS_PATH_UNPROVEN
+    key = (ctx.selector, table, guard, block, inventory.words)
+    if ctx.verified_dispatch == key:
+        return None
+    path = indirect._DiscoveryStop8616(guard.guard_addr, block, state, {})
+    saved = ctx.callsite_addr
+    blocks = ctx.native_blocks
+    # The outer CALL remains classified until this child returns. Check the
+    # index replay independently, then merge even a partial ledger on refusal.
+    classified = cast(set[tuple[int, int]], ctx.classified_facts)
+    materialized = cast(set[tuple[int, int]], ctx.materialized_facts)
+    child_classified: set[tuple[int, int]] = set()
+    child_materialized: set[tuple[int, int]] = set()
+    ctx.classified_facts = child_classified
+    ctx.materialized_facts = child_materialized
+    ctx.native_blocks = dict(cast(dict[int, object], blocks))
+    try:
+        result = _evaluate_indices(ctx, path, body.function_addr, inventory, guard, None)
+    finally:
+        ctx.callsite_addr = saved
+        ctx.native_blocks = blocks
+        classified.update(child_classified)
+        materialized.update(child_materialized)
+        ctx.classified_facts = classified
+        ctx.materialized_facts = materialized
+    if result.failure is not None or set(result.targets) != set(block.successor_addrs):
+        return result.resource_failure or result.transfer_failure or domain.Real16InvocationFailure8616.CS_PATH_UNPROVEN
+    ctx.verified_dispatch = key
+    return None
+
+
+
+def _live_body_control_bound_8616(
+    ctx: domain._PathCensusContext8616, body: IRFunctionArtifact, inventory: SwitchInventory8616 | None,
+) -> bool:
+    """Bind pending relative jumps under live CS. Calls require separate probe replay."""
     from . import invocation_indirect_target as indirect
     from .entry_jump_domain import _instruction_gate_8616
     from .vex_terminal_jump import TerminalJumpRefusalReason8616
@@ -507,9 +593,10 @@ def _live_leaf_control_bound_8616(ctx: domain._PathCensusContext8616, body: IRFu
         addr = block.addr
         transfers = (addr,) if block.refusals else ()
         if any(_instruction_gate_8616(block, addr, i == len(block.instrs) - 1, row, transfers) is not None
-               for i, row in enumerate(block.instrs)):
+               for i, row in enumerate(block.instrs) if row.op != "CALL"):
             return False
-        if not block.refusals:
+        if not block.refusals or (inventory is not None and inventory.guard is not None
+                                   and addr == inventory.guard.dispatch_addr):
             continue
         if len(block.refusals) != 1 or block.refusals[0].kind != TerminalJumpRefusalReason8616.SELECTOR_WINDOW_UNPROVED:
             return False
@@ -533,13 +620,16 @@ def _cross_live_boot_body_8616(
     """Replay a closed body with only authenticated probe calls for this visit."""
     if record.target_addr is None or record.entry is None:
         return domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
-    boundary = preservation._scoped_callee_boundary_8616(ctx.project, record.target_addr, record.entry)
-    if boundary is None or boundary.conditional_edges or boundary.near_return_continuations is not None:
+    boundary = preservation._scoped_callee_boundary_8616(ctx.project, record.target_addr, record.entry, live_selector=ctx.selector)
+    if boundary is None or boundary.near_return_continuations is not None:
         return domain._census_resource_failure_8616(ctx) or domain.Real16InvocationFailure8616.COVERAGE_UNBOUND
     body = domain.real16_native_census_import_8616(ctx.project, boundary)
     if (body is None or not domain.closed_ir_boundary_cfg_8616(boundary, body)
-            or not domain._instruction_census_matches_8616(boundary, body)
-            or not _live_leaf_control_bound_8616(ctx, body)):
+            or not domain._instruction_census_matches_8616(boundary, body)):
+        return domain.Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
+    inventory = _live_inventory_8616(ctx, boundary, body) if boundary.conditional_edges else None
+    if ((boundary.conditional_edges and inventory is None)
+            or not _live_body_control_bound_8616(ctx, body, inventory)):
         return domain.Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
     ctx.work_units += sum(len(b.instrs) + 1 for b in body.blocks)
     calls = tuple(row for b in body.blocks for row in b.instrs if row.op == "CALL")
@@ -556,13 +646,13 @@ def _cross_live_boot_body_8616(
         return domain._census_resource_failure_8616(ctx) or domain.Real16InvocationFailure8616.CODE_WRITE_VIOLATION
     if calls:
         frame = replace(frame, probe_caller=boundary)
-    return _cross_live_boot_frame_8616(ctx, record, frame, registers, memory, direction, returned_state)
+    return _cross_live_boot_frame_8616(ctx, record, frame, registers, memory, direction, returned_state, inventory)
 
 
 def _cross_live_boot_frame_8616(
     ctx: domain._PathCensusContext8616, record: EntryDomainCallPreservation8616, frame: domain.NestedLeafFrame8616,
     registers: dict[str, int], memory: PathMemory8616, direction: bool | None,
-    returned_state: domain._PathState8616 | None,
+    returned_state: domain._PathState8616 | None, inventory: SwitchInventory8616 | None,
 ) -> domain.Real16InvocationFailure8616 | None:
     """Require each terminal to return through the original frame and meet all native effects."""
     body = frame.artifact
@@ -582,6 +672,10 @@ def _cross_live_boot_frame_8616(
         ctx.nested_leaf_frame = None
     if isinstance(exits, domain.Real16InvocationFailure8616):
         return exits
+    if inventory is not None:
+        failure = _live_switch_failure_8616(ctx, body, inventory, cast(dict[int, domain._PathState8616], exits))
+        if failure is not None:
+            return failure
     if not domain._feasibility_callsite_bytes_current_8616(ctx, record.instruction):
         return domain._census_resource_failure_8616(ctx) or domain.Real16InvocationFailure8616.NATIVE_BYTES_MISMATCH
     return domain._transport_callee_exits_8616(

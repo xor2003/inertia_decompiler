@@ -1240,6 +1240,14 @@ def test_queried_loop_call_requires_a_return_on_the_backedge(monkeypatch, supply
 
 
 _STACK_PROBE = bytes.fromhex("598bdc2bd8720a3b1eb60072048be3ffe1ebfe")
+# Both programs call the same stack probe. The second overwrites the first
+# target before CMP BX,1 and the CS-relative jump through the two words.
+_TABLE = bytes.fromhex("94009500")
+_DISPATCH = bytes.fromhex("83fb01 7707 d1e3 2effa79800 c3 c3 c3 9090")
+_VALID_SWITCH = (b"\x90" * 7 + _DISPATCH + _TABLE).ljust(32, b"\x90") + _STACK_PROBE
+_CHANGED_SWITCH = bytes.fromhex("2ec70698000000") + _VALID_SWITCH[7:]
+# One arm poisons the next iteration after a successful dispatch.
+_LATE_WRITE = (_VALID_SWITCH[:24] + bytes.fromhex("9c009500 2ec70698000000c3")).ljust(48, b"\x90") + _STACK_PROBE
 
 
 @pytest.mark.parametrize(("offset", "leaf", "early_exit", "helper", "proved"), [
@@ -1248,6 +1256,8 @@ _STACK_PROBE = bytes.fromhex("598bdc2bd8720a3b1eb60072048be3ffe1ebfe")
     (-69, "ebf9", "c3", b"", True), (-69, "ebf9", "f4", b"", False),
     (-69, "31c0e86700c3", "", _STACK_PROBE, True), (-69, "31c0e86600c3", "", _STACK_PROBE, False),
     (-69, "b80200e8660083c402c3", "", _STACK_PROBE, True), (-69, "b80200e86600c3", "", _STACK_PROBE, False),
+    (-69, "31c0e88700eb65", "", _VALID_SWITCH, True), (-69, "31c0e88700eb65", "", _CHANGED_SWITCH, False),
+    (-69, "31c0e89700eb65", "", _LATE_WRITE, False),
 ])
 def test_backward_loop_call_uses_live_near_frame(monkeypatch, offset, leaf, early_exit, helper, proved):
     """Require a verified probe and restored SP. Recheck live bytes and BP across visits."""
@@ -1273,5 +1283,6 @@ def test_backward_loop_call_uses_live_near_frame(monkeypatch, offset, leaf, earl
     assert (prefix is not None and prefix.complete) is proved
     if proved:
         assert dict(prefix.callsite_call_state).get("bp") == (None if leaf == "31edc3" else 252)
-        project.loader.memory.store(0x1080 if helper else 0x1059 + offset, b"\xf4")
+        changed = 0x1080 if helper else 0x1059 + offset
+        project.loader.memory.store(0x1098 if helper == _VALID_SWITCH else changed, b"\xf4")
         assert not prefix.complete

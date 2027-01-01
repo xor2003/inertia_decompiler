@@ -563,3 +563,24 @@ def test_store_manifest_requires_canonical_bounds(monkeypatch):
     monkeypatch.setattr(type(manifest), "disjoint", lambda *_: True)
     for spans in (manifest, {(50, 2)}, [(50, 2)]):
         assert owner._manifest_overlaps_write_8616(spans, 51, 53)
+
+
+@pytest.mark.parametrize("prebuilt", [False, True])
+def test_medium_split_writes_clear_code_without_building_union(prebuilt: bool) -> None:
+    """Two write runs straddle code. Check every byte even when the known map is persistent."""
+    spans = [(0x1100 + 2 * index, 2) for index in range(122)]
+    ctx = _ctx(spans)
+    ctx.manifest = owner.FetchedCodeSpans8616(spans)
+    known = PersistentBytes8616()
+    known.update(dict.fromkeys(range(0x1000, 0x1064), 1))
+    if prebuilt:
+        known = PersistentBytes8616(ImmutableMap(dict(known)))
+        assert known.address_envelope_8616() is None
+    memory = _memory(known, set(range(0x1800, 0x1809)))
+    assert _check(ctx, memory)
+    assert ctx.work_units < (2 if prebuilt else 1) * len(spans)
+    memory.unknown.add(0x1101)
+    assert not _check(ctx, memory)
+    memory.unknown.remove(0x1101)
+    memory.known[0x1100] = 7
+    assert not _check(ctx, memory)

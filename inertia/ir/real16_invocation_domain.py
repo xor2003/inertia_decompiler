@@ -168,6 +168,7 @@ from inertia.frontend.x86_16.frontend_repeated_compare8616 import (
     decoded_repeated_comparison_8616,
     repeated_comparison_encoding_8616,
 )
+from inertia.frontend.x86_16.frontend_switch_inventory import SwitchGuard8616
 from inertia.frontend.x86_16.mz_invocation_source import (
     MzInvocationSource8616,
     mz_invocation_source_8616,
@@ -1685,6 +1686,8 @@ class _PathCensusContext8616:
     #: Present only during transfer under the exact authenticated return partition.
     nested_return_scope: Real16InvocationDomain8616 | None = None
     nested_leaf_frame: NestedLeafFrame8616 | None = None
+    # One census only. Recheck the live table and native block on each hit.
+    verified_dispatch: tuple[int, int, SwitchGuard8616, IRBlock, tuple[int, ...]] | None = None
     # Only detached branch-feasibility crossings can settle a nested simulation.
     feasibility_parent: IRInstr | None = None
     accounted_work_units: cython.longlong = 0
@@ -7736,12 +7739,13 @@ def _sparse_writes_clear_manifest_8616(
     """Prove separation for small canonical ledgers straddling the fetched code.
 
     The charged envelope producer has already checked the exact ledger roots
-    and keys for this size class. Any interior address still needs the exact
+    and bounds. Check keys individually when fewer than the fetched spans.
+    Any interior address still needs the exact
     interval union, including possible gaps between instructions.
     """
     manifest = ctx.manifest
     if (envelope is None or type(manifest) is not FetchedCodeSpans8616
-            or 2 * (len(memory.known) + len(memory.unknown)) >= len(manifest)):
+            or (len(memory.known) + len(memory.unknown)) >= len(manifest)):
         return False
     ctx.work_units += 1
     if _census_resource_failure_8616(ctx) is not None:
@@ -7751,7 +7755,8 @@ def _sparse_writes_clear_manifest_8616(
     for written in iter((memory.known, memory.unknown)):
         for address in iter(written):
             ctx.work_units += 1
-            if _census_resource_failure_8616(ctx) is not None or not manifest.disjoint((address, address + 1)):
+            if (type(address) is not int or _census_resource_failure_8616(ctx) is not None
+                    or not manifest.disjoint((address, address + 1))):
                 return False
     return True
 
