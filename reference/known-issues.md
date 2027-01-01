@@ -13378,3 +13378,12 @@ The triggering row is unknown. Inspect the 86-block feasible scope
 and optional refinement first. Shared exhaustion later at 0x12cd
 and strict call_preservation_unproved and
 terminal_jump_selector_window_unproved remain open.
+
+### GP196 Managed intake closed, enclosing DENSW return open
+
+GP149 now proves 0x12b3 on installed master. The enclosing return
+with caller prefix exceeds shared work at index 15 after 0x11a6.
+The report names 0x146e and 0x139b. Identify the replay dependency
+before attributing that row to a physical instruction. Keep live
+input revalidation and the original budgets. Strict still reports
+call_preservation_unproved and terminal_jump_selector_window_unproved.

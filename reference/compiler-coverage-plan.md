@@ -89,6 +89,55 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP196 Prove GP149 managed intake at 0x12b3, 1 January 2027
+
+439371927. Evidence .cache/agent-tool-output/cov-1224/gp196/. Baseline
+probe.log showed unordered optional feasibility spent 2926 units and
+excluded nothing. The complete chained return at 0x1630 already excluded
+eight edges under the identical transported seed (scope.log). In edges.log
+both raw and projected control give 19 live blocks, 1580 rows and one
+return. Authenticate the projection at the original crossing, checking
+parent, services, register state, direction and memory. Only use cuts
+on an identical closed graph with every remaining block able to reach
+the sole return. Otherwise keep the ordinary indirect analysis. Charge
+the graph walks and simulate the remaining effects. No budget changes.
+
+trial.json first closed all 5260 facts but repeated the same domain
+during completeness replay (twice2.log). Managed raw boot intake now
+requests immediate checked admission of the fresh derivation within
+the same traversal. Completeness still checks live channels and a
+new traversal replays. Standalone raw construction keeps its default.
+
+Run nice -n10 .venv/bin/python -BP -m tools.dev.repro_entry_projection
+with the GP141f DENSW.EXE and kvikdos-launch.json receipt, followed by
+0x11a0 --boot-call 0x12b3 --boot-managed. Source admit.json proved
+in 32.76s. Installed edge.json proved in 37.08s, exit 0, local
+19778/20000 and shared 124940/128000. 5260 raw, normalized, classified
+and materialized, zero failures. No deadline expiry. This closes the
+GP149 managed probe only.
+
+Replace --boot-managed with --boot-return --boot-with-prefix for the
+next failing check. with-prefix.json exit 1 in 33.25s. 0x11a6 succeeds
+at 125231 shared. Index 15 reports function 0x146e, callsite 0x139b,
+feasibility_accounting at 129011/128000. Check the retained dependency
+coordinates before interpreting that pair. Without --boot-with-prefix,
+return.json is parent_unbound at 0x129a by construction.
+
+Focused tests include test_indirect_return_cone_requires_closed_matching_control
+and test_managed_boot_admission_checks_the_fresh_census_once (612 versus
+305 units before). 172 passed on source in 82.19s, 172 native in 127.77s,
+341 expanded native in 125.02s, 82 installed in 25.78s. Selections overlap.
+Scoped lint-iteration exit 2 and ty exit 1 (623 diagnostics) unchanged
+after normalization. No broad gate claim.
+
+GP191 suite commands with gp196-dos and gp196f-dos. Conditional
+full_program 255/255 in 106.57s, both bodies identical to GP195,
+three scalar dispatch calls retained. Dispatch 16/16 in 5.26s. Return
+254, store 2 and branch 1 each behavior_failed. Strict decompile_failed
+in 55.31s. Both suite exits 1. No new accepted cell.
+
+20:58:36 to 21:25:55 CET, 27m19s wall including build and replay waits.
+
 ### GP195 Transfer a complete fresh native inventory, 1 January 2027
 
 d95870876. In gp195/keys.log the terminal 0x1630 and scoped 0x12b3

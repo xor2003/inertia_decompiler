@@ -8,6 +8,17 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP196 (439371927). GP149 managed 0x12b3 PROVED, exit 0 on installed
+master, 5260 facts, 19778 local and 124940 shared. 172 focused and
+341 expanded native tests passed. Conditional DENSW 255/255, dispatch
+16/16 and mutations detected. Strict remains open. Next use GP141f
+DENSW.EXE and its receipt with tools.dev.repro_entry_projection
+0x11a0 --boot-call 0x12b3 --boot-return --boot-with-prefix. Inspect
+.cache/agent-tool-output/cov-1224/gp196/with-prefix.json index 15
+after 0x11a6. Trace why 0x139b is visited again for 0x146e before
+changing reuse. Keep edge.json as the successful managed control.
+The unprefixed isolated return probe lacks the earlier calls.
+
 GP195 (d95870876). 133 focused and 340 adjacent native tests passed.
 Conditional DENSW 255/255, dispatch 16/16, all mutations detected.
 Strict still fails. GP149 local stop reached block 0x1525 of 0x14a6,
