@@ -228,3 +228,33 @@ def test_caller_binding_requires_a_complete_owned_comparison(tmp_path, monkeypat
         assert domain._bind_path_block_before_transfer_8616(
             ctx, artifact, block, None,
         ) is domain.Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
+
+
+@pytest.mark.parametrize("control", ["suffix", "backedge", "transitive", "cut", "observer", "unknown"])
+def test_branch_demand_keeps_calls_whose_results_can_be_observed(tmp_path, monkeypatch, control):
+    """Only the ordinary branch-free suffix may use conservative scratch transfer."""
+    from inertia.ir import real16_invocation_domain as domain
+    from tests.ir.test_segment_call_binding_regression import _coverage, _project
+
+    ctx, _ = world(tmp_path, SHARED)
+    project = _project(bytes.fromhex("83f8007406a10020e80800c3") + b"\x90" * 7 + b"\xc3")
+    artifact = _coverage(project, 0x1000, 0x100C).artifact
+    blocks = {b.addr: b for b in artifact.blocks}
+    block = blocks[0x1005]
+    row = next(i for i in block.instrs if i.op == "CALL")
+    predecessors = domain.build_x86_16_ir_predecessor_map(artifact)
+    cut = None
+    if control == "backedge":
+        predecessors[0x1000] = (block.addr,)
+    if control == "transitive":
+        predecessors[0x1000] = (0x100B,)
+        predecessors[0x100B] = (block.addr,)
+    if control == "cut":
+        cut = domain.kb_owner_8616.Real16CallCutRequest8616(artifact, block, block.instrs.index(row), row)
+    if control == "observer":
+        monkeypatch.setattr(domain, "invocation_feasible_scope_8616", lambda **kw: None)
+    if control == "unknown":
+        row = replace(row, args=())
+    calls = {id(row): (block, row)}
+    selected = domain._branch_demanded_calls_8616(ctx, blocks, set(blocks), predecessors, calls, cut)
+    assert selected == ({} if control == "suffix" else calls)

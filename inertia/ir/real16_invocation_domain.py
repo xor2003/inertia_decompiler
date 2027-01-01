@@ -7405,6 +7405,40 @@ def _feasibility_call_handler_8616(
     )
 
 
+def _branch_demanded_calls_8616(
+    ctx: _PathCensusContext8616, blocks: Mapping[int, IRBlock], dangerous: Collection[int],
+    predecessors: Mapping[int, tuple[int, ...]], calls: dict[int, tuple[IRBlock, IRInstr]],
+    cut: kb_owner_8616.Real16CallCutRequest8616 | None,
+) -> dict[int, tuple[IRBlock, IRInstr]]:
+    """Limit optional scratch refinement to ancestors of conditional branches.
+
+    Without a cut, the owned feasibility solver publishes control facts only.
+    An ordinary CALL outside this reverse closure can use the conservative
+    unknown transfer. Native byte census and full path simulation still bind
+    every live CALL. Keep whole blocks including loops back to earlier tests.
+    """
+    if not calls or cut is not None or not _feasibility_binding_owned_8616(ctx):
+        return calls
+    needed = {
+        address for address in dangerous
+        if any(row.op == "CJMP" for row in blocks[address].instrs)
+    }
+    pending = list(needed)
+    ctx.work_units += len(dangerous)
+    while pending:
+        parents = predecessors.get(pending.pop(), ())
+        ctx.work_units += len(parents)
+        for parent in parents:
+            if parent in dangerous and parent not in needed:
+                needed.add(parent)
+                pending.append(parent)
+    return {
+        key: (block, row) for key, (block, row) in calls.items()
+        if block.addr in needed or interrupt_call_vector_8616(row) is not None
+        or not kb_owner_8616._ordinary_call_target_8616(row)
+    }
+
+
 def _feasibility_call_rows_8616(
     blocks: Mapping[int, IRBlock], native: Mapping[int, IRBlock],
     dangerous: Collection[int], callsite_addr: cython.longlong,
@@ -9026,6 +9060,8 @@ def _census_joined_paths_8616(
         prefix_blocks=truncated, load_rows=load_rows, binding_context=ctx,
     )
 
+    predecessors = build_x86_16_ir_predecessor_map(artifact)
+    call_rows = _branch_demanded_calls_8616(ctx, blocks_by_addr, dangerous, predecessors, call_rows, call_cut)
     call_binding = _feasibility_call_handler_8616(ctx, artifact, boundary, call_rows)
     apply_call = (
         call_binding
@@ -9055,7 +9091,7 @@ def _census_joined_paths_8616(
     ctx.edge_feasibility = invocation_feasible_scope_8616(
         artifact=artifact,
         dangerous=dangerous,
-        predecessor_map=build_x86_16_ir_predecessor_map(artifact),
+        predecessor_map=predecessors,
         head_addr=head,
         call_block_addr=call_block.addr,
         callsite_addr=callsite_addr,
@@ -14382,6 +14418,7 @@ def _snapshot_omission_producers_8616() -> tuple[object, ...]:
         _FeasibilityCallBinding8616.terminal_noop,
         _feasibility_call_handler_8616,
         _feasibility_call_rows_8616,
+        _branch_demanded_calls_8616,
         _snapshot_omission_hooks_8616,
         _snapshot_terminal_noop_8616,
         _snapshot_call_unobserved_8616,
