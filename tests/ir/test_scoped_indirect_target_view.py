@@ -27,7 +27,7 @@ from tests.ir.test_invocation_indirect_target import _fixture
 pytestmark = pytest.mark.decompiler
 
 
-def _native_view(mutation=None, *, parent=None):
+def _native_chain(parent, candidate=None):
     if parent is None:
         parent, _ = _fixture(2)
     project = parent.project
@@ -37,12 +37,11 @@ def _native_view(mutation=None, *, parent=None):
     )
     decoded = index.for_target(0x130A)[0]
     discovery = discover_invocation_indirect_target_8616(parent, decoded)
-    assert discovery is not None
     premise = None
-    if discovery.return_spill is not None:
+    if candidate is not None or discovery.return_spill is not None:
         from inertia.frontend.x86_16.frontend_near_return_continuation import prove_near_call_frame_premise_8616
         premise = prove_near_call_frame_premise_8616(decoded, index, 0x130A)
-        edge = discovery.boundary_edge(premise)
+        edge = candidate if candidate is not None else discovery.boundary_edge(premise)
     else:
         edge = ConditionalIndirectEdge8616(discovery.block_addr, discovery.instruction_addr, discovery.target)
     boundary = mapped_entry_function_boundary_8616(project, 0x130A, premise=premise, conditional_edges=(edge,))
@@ -60,6 +59,14 @@ def _native_view(mutation=None, *, parent=None):
         parent, index, decoded, caller, caller_boundary, parent.callsite_call_state,
         raw, boundary, entry_binding=binding,
     )
+    return parent, discovery, bundle, chain
+
+
+def _native_view(mutation=None, *, parent=None):
+    parent, discovery, bundle, chain = _native_chain(parent)
+    assert discovery is not None
+    project = parent.project
+    raw, boundary = bundle.artifact, chain.callee_boundary
     scope = census.prove_real16_chained_invocation_domain_8616(
         project, None, raw.function_addr, boot=parent.boot, boot_recompute=parent.boot_recompute, chain=chain,
     )
@@ -372,12 +379,13 @@ def test_spill_exit_preserves_pending_raw_control(mutation):
     assert effective.instrs[-1].op == "RET" and effective.instrs[-1].args == ()
 
 
-def test_spill_exit_can_be_selected_as_a_nested_return():
+@pytest.mark.parametrize("body", ["8cd8 8ed8 83ec02", "8cd8 8ec0 be0002 bf1002 fc ac aa 08c0 75fa"])
+def test_spill_exit_can_be_selected_as_a_nested_return(body):
     """A caller-bound exit needs both the terminal census and fresh projected RET."""
     from inertia.ir.real16_boot_return import prove_nested_boot_return_8616
     from tests.ir.test_invocation_indirect_target import SWITCH
 
-    code = bytes.fromhex("8f060002 8cd8 8ed8 83ec02 ff260002")
+    code = bytes.fromhex("8f060002 " + body + " ff260002")
     parent, _ = _fixture(2, switch=code.ljust(len(SWITCH), b"\x90"))
     view, scope = _native_view(parent=parent)
     project = parent.project
@@ -385,8 +393,46 @@ def test_spill_exit_can_be_selected_as_a_nested_return():
     def resolver(row):
         return resolve_direct_call_target_from_instruction_8616(project, row)
 
-    proved = prove_nested_boot_return_8616(project, scope.chain, resolver)
+    with census.observe_invocation_censuses_8616() as observed:
+        proved = prove_nested_boot_return_8616(project, scope.chain, resolver)
+    exits = [row for row in observed if row.callsite_addr == view.discovery.instruction_addr]
+    assert exits
+    for row in exits:
+        assert row.failure is None
+        assert row.raw_fact_count == row.materialized_count > 0
+        # The two-visit byte copy used 1401 units for 176 rows before exact replay.
+        assert row.local_work_units <= 6 * row.raw_fact_count
     assert proved is not None and proved.complete
     assert proved.callsite_addr == view.discovery.instruction_addr
+    assert not proved.infeasible_edges  # Both edges of the two-visit loop execute.
     project.loader.memory.store(view.discovery.instruction_addr, b"\x90")
     assert prove_nested_boot_return_8616(project, scope.chain, resolver) is None
+
+
+def test_spill_exit_never_chooses_an_unknown_branch():
+    """Even an explicit candidate cannot supply missing control facts."""
+    from inertia.frontend.x86_16.frontend_function_boundary import ConditionalReturnEdge8616
+    from tests.ir.test_invocation_indirect_target import SWITCH
+
+    code = bytes.fromhex("8f060002 09c0 7401 90 ff260002")
+    parent, _ = _fixture(2, known_argument=False, switch=code.ljust(len(SWITCH), b"\x90"))
+    candidate = ConditionalReturnEdge8616(0x1313, 0x1313, 0x1027, 0x1024, 0x200)
+    _, discovery, _, chain = _native_chain(parent, candidate)
+    assert discovery is None
+    scope = census.prove_real16_chained_invocation_domain_8616(
+        parent.project, None, candidate.instruction_addr,
+        boot=parent.boot, boot_recompute=parent.boot_recompute, chain=chain,
+    )
+    assert scope.failure is census.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+    assert not scope.infeasible_edges
+
+
+def test_spill_exit_excludes_only_edges_never_taken_across_visits():
+    """An edge taken on the last iteration survives all preceding exclusions."""
+    visits = {(1, 1), (1, 2), (2, 4)}
+    possible = visits | {(2, 3)}
+    report = census.Real16EdgeFeasibility8616.from_terminal_path({1, 2, 4}, possible, visits, 5, 41)
+    assert report.exact_path and report.converged
+    assert report.infeasible_edges == ((2, 3),)
+    assert report.proven_edges == 1 and report.evaluated_cjmps == 5
+    assert report.work_units == 41

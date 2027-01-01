@@ -8791,10 +8791,6 @@ def _census_invocation_8616(
     requires each raw STORE to be exactly evaluated and disjoint from the
     whole fetched-byte manifest.
     """
-    call_binding: object
-    failure: object
-    omission: object
-    repeat_consult_noop: object
     prefix = _select_prefix_extension_8616(ctx, artifact, boundary, seed, callsite_addr)
     native = _native_effect_blocks_8616(
         ctx, boundary, selected_blocks=dangerous,
@@ -8804,9 +8800,9 @@ def _census_invocation_8616(
         # Census-level refusal: no row was classified, so the row ledger
         # stays untouched — the typed failure is the report.
         return native
-    ctx.native_blocks[artifact.function_addr] = native
-    ctx.native_block_boundaries[artifact.function_addr] = boundary
-    blocks_by_addr = {block.addr: block for block in cast(tuple[IRBlock, ...], artifact.blocks)}
+    cast(dict[int, object], ctx.native_blocks)[artifact.function_addr] = native
+    cast(dict[int, ExactFunctionRangeBoundary8616], ctx.native_block_boundaries)[artifact.function_addr] = boundary
+    blocks_by_addr = {block.addr: block for block in artifact.blocks}
     boot_request = _boot_call_census_8616(ctx, callsite_addr) if prefix is None else None
     failure = _bind_invocation_blocks_8616(
         ctx, boundary, blocks_by_addr, dangerous, call_block, callsite_addr,
@@ -8814,6 +8810,28 @@ def _census_invocation_8616(
     )
     if failure is not None:
         return failure
+    if boundary.conditional_edges:
+        from .invocation_indirect_target import replay_spill_path_8616, spill_exit_candidate_8616
+
+        edge = spill_exit_candidate_8616(ctx, boundary, call_block, callsite_addr)
+        if edge is not None:
+            return replay_spill_path_8616(ctx, artifact, blocks_by_addr, dangerous, seed, edge)
+    return _census_joined_paths_8616(
+        ctx, artifact, boundary, dangerous, call_block, callsite_addr, seed,
+        native, blocks_by_addr, boot_request, prefix,
+    )
+
+
+def _census_joined_paths_8616(
+    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, boundary: ExactFunctionRangeBoundary8616,
+    dangerous: frozenset[int], call_block: IRBlock, callsite_addr: int, seed: _PathState8616,
+    native: object, blocks_by_addr: dict[int, IRBlock], boot_request: tuple[BootCallCensus8616, int] | None,
+    prefix: _OwnedPrefixCensus8616 | None,
+) -> Real16InvocationFailure8616 | None:
+    """Converge must-state before crossing calls and simulating the surviving cone."""
+    call_binding: object
+    failure: object
+    repeat_consult_noop: object
     linear = None if boot_request is None else _linear_boot_exit_8616(
         ctx, artifact, blocks_by_addr, dangerous, boot_request, seed,
     )
@@ -8831,7 +8849,7 @@ def _census_invocation_8616(
     # pruning only skips obligations for blocks no converged must-state
     # can reach. An unproven edge changes nothing.
     truncated = frozenset(
-        address for function, address in iter(ctx.prefix_native_entries)
+        address for function, address in iter(cast(Mapping[tuple[int, int], object], ctx.prefix_native_entries))
         if operator.eq(function, artifact.function_addr)
     )
     load_rows: dict[int, tuple[IRInstr, IRInstr]] = {}
@@ -8962,7 +8980,7 @@ def _finish_invocation_scope_8616(
         seed,
         stop_after=callsite_addr,
         callsite_addr=callsite_addr,
-        infeasible_edges=frozenset(feasible.infeasible_edges),
+        infeasible_edges=frozenset(cast(Iterable[tuple[int, int]], feasible.infeasible_edges)),
         comparison_loops=True,
     )
     if isinstance(exits, Real16InvocationFailure8616):
@@ -13946,7 +13964,7 @@ def _feasibility_union_inputs_8616(
 
 def _snapshot_omission_hooks_8616(
     ctx: _PathCensusContext8616,
-) -> object:
+) -> tuple[Callable[[IRBlock], bool], Callable[[], bool]] | None:
     """Per-moment no-op proofs for the root census's discarded snapshot replays.
 
     The first predicate answers whether the canonical repeat hook is a

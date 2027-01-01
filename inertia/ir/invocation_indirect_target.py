@@ -26,6 +26,7 @@ from inertia.frontend.x86_16.declared_function_entry import DeclaredFunctionEntr
 from inertia.frontend.x86_16.frontend_direct_callsite_index import DecodedDirectCallsite8616
 from inertia.frontend.x86_16.frontend_function_boundary import (
     ConditionalReturnEdge8616,
+    ExactFunctionRangeBoundary8616,
     exact_function_range_boundary_8616,
 )
 from inertia.frontend.x86_16.frontend_instruction_reachability import ConditionalIndirectEdge8616
@@ -821,3 +822,108 @@ def _seed_authority(invocation: census.Real16InvocationDomain8616) -> object:
         invocation.callsite_call_state, invocation.callsite_direction, memory.known, memory.unknown, memory.tainted,
         initial.chunks, initial.write_ranges, evidence.source, evidence.environment_digest,
     )
+
+
+def spill_exit_candidate_8616(
+    ctx: census._PathCensusContext8616, boundary: ExactFunctionRangeBoundary8616,
+    block: IRBlock, site: int,
+) -> ConditionalReturnEdge8616 | None:
+    """Select only the bound call's terminal request, never a preceding callsite."""
+    link = ctx.chain
+    if type(link) is not census.Real16CallChainLink8616 or link.callee_boundary is not boundary:
+        return None
+    if len(boundary.conditional_edges) != 1:
+        return None
+    edge = boundary.conditional_edges[0]
+    if type(edge) is not ConditionalReturnEdge8616 or edge.callsite_addr != link.callsite.callsite_addr:
+        return None
+    if (edge.instruction_addr != site or edge.block_addr != block.addr or not block.instrs
+            or block.instrs[-1].op != "JMP" or block.instrs[-1].addr != site):
+        return None
+    return edge
+
+
+def _spill_block_step_8616(
+    ctx: census._PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
+    state: census._PathState8616, stop: int | None,
+) -> tuple[int, census._PathState8616] | census.Real16InvocationFailure8616:
+    """Transfer the actual bound rows and require one known destination per visit."""
+    prefix = census._prepare_ordinary_path_block_8616(ctx, artifact, block, state, stop)
+    if isinstance(prefix, census.Real16InvocationFailure8616):
+        return prefix
+    successors = block.successor_addrs
+    if isinstance(prefix, census._PathState8616):
+        # Whole-instruction repeat effects consume their own loop.
+        if len(successors) != 1:
+            return census.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+        return successors[0], prefix
+    result = census._resume_path_block_8616(ctx, artifact, block, prefix, stop)
+    if isinstance(result, census.Real16InvocationFailure8616):
+        return result
+    target = _target(block, prefix)
+    if block.instrs[-1].op not in ("CJMP", "JMP", "CALL", "RET") and len(successors) == 1:
+        target = successors[0]
+    if type(target) is not int:
+        return census.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+    return target, result
+
+
+def _audit_spill_visit_8616(
+    ctx: census._PathCensusContext8616, block: IRBlock, visited: set[int],
+) -> census.Real16InvocationFailure8616 | None:
+    """Charge each transition and check the frozen block for calls on first visit."""
+    ctx.work_units += 1 + len(block.successor_addrs)
+    if block.addr not in visited:
+        ctx.work_units += len(block.instrs)
+        if any(row.op == "CALL" for row in block.instrs):
+            return census.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+        visited.add(block.addr)
+    return census._census_resource_failure_8616(ctx)
+
+
+def replay_spill_path_8616(
+    ctx: census._PathCensusContext8616, artifact: IRFunctionArtifact,
+    blocks: dict[int, IRBlock], dangerous: frozenset[int], seed: census._PathState8616,
+    edge: ConditionalReturnEdge8616,
+) -> census.Real16InvocationFailure8616 | None:
+    """Census one call-free pending exit without joining distinct loop iterations.
+
+    The full native cone has already been byte-bound. Only publish path
+    membership after all transfers, including the terminal, have succeeded.
+    The scoped view still replays the independent spill proof.
+    """
+    current = artifact.function_addr
+    state = seed
+    visited: set[int] = set()
+    taken: set[tuple[int, int]] = set()
+    alternatives: set[tuple[int, int]] = set()
+    evaluated = 0
+    start = ctx.work_units
+    while current in dangerous:
+        block = blocks[current]
+        failure = _audit_spill_visit_8616(ctx, block, visited)
+        if failure is not None:
+            return failure
+        stop = edge.instruction_addr if current == edge.block_addr else None
+        step = _spill_block_step_8616(ctx, artifact, block, state, stop)
+        if isinstance(step, census.Real16InvocationFailure8616):
+            return step
+        target, state = step
+        if stop is not None:
+            if target != edge.target_addr or block.successor_addrs:
+                return census.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+            failure = census._census_resource_failure_8616(ctx)
+            if failure is not None:
+                return failure
+            ctx.edge_feasibility = census.Real16EdgeFeasibility8616.from_terminal_path(
+                visited, alternatives, taken, evaluated, ctx.work_units - start,
+            )
+            return None
+        if target not in block.successor_addrs:
+            return census.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+        if block.instrs[-1].op == "CJMP":
+            evaluated += 1
+            alternatives.update((current, addr) for addr in block.successor_addrs)
+            taken.add((current, target))
+        current = target
+    return census.Real16InvocationFailure8616.CALLSITE_UNREACHABLE

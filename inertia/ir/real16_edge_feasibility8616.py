@@ -257,8 +257,10 @@ class Real16EdgeFeasibility8616:
     """Typed per-edge feasibility result for one invocation census scope.
 
     ``infeasible_edges`` names ``(block_addr, successor_addr)`` pairs whose
-    traversal is *proven impossible* under the converged must-state of this
-    exact invocation; it stays empty unless the fixpoint converged.
+    traversal is proven impossible for this invocation. Ordinary joins
+    require a converged must-state. A complete deterministic path can
+    instead exclude alternatives never taken across all visits, only
+    once it has reached the requested terminal with no unknown branch.
     ``live_blocks`` is the dangerous cone recomputed under the surviving
     edges. A disconnected target retains the prior scope for other consumers
     and sets ``target_unreachable`` after the complete reachability walk.
@@ -283,6 +285,16 @@ class Real16EdgeFeasibility8616:
     work_units: cython.longlong
     call_cut: Real16CallCutState8616 | None = None
     target_unreachable: bool = False
+    exact_path: bool = False
+
+    @classmethod
+    def from_terminal_path(
+        cls, visited: set[int], alternatives: set[tuple[int, int]], taken: set[tuple[int, int]],
+        evaluations: int, work: int,
+    ) -> Real16EdgeFeasibility8616:
+        """Seal one complete path whose transfers already charged the enclosing census."""
+        excluded = tuple(sorted(alternatives - taken))
+        return cls(frozenset(visited), excluded, evaluations, len(excluded), True, work, exact_path=True)
 
 
 @dataclasses.dataclass(frozen=True, )
