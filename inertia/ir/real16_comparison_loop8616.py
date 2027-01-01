@@ -176,9 +176,28 @@ def _no_service(_row: IRInstr, _registers: dict[str, int], _memory: PathMemory86
     return False
 
 
+@dataclass(frozen=True, slots=True)
+class _CountedVisit8616:
+    """One private branch proof and every memory observation behind its register result."""
+
+    address: int
+    successor: int
+    registers: edge._KbRegs8616
+    reads: tuple[tuple[IRInstr, tuple[int, int] | None, int | None], ...]
+
+    def matches(self, ctx: domain._PathCensusContext8616, memory: PathMemory8616) -> bool:
+        """Check loads against exact incoming memory. Counted members load before storing."""
+        ctx.work_units += len(self.reads)
+        return all(
+            path_load_value_8616(row, span, memory, ctx.initial_memory) == value
+            for row, span, value in self.reads
+        )
+
+
 def _branch_successors(
     ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock, bits: edge._KbPathState8616,
     effect: RepeatedComparisonEffect8616 | None,
+    reads: list[tuple[IRInstr, tuple[int, int] | None, int | None]] | None = None,
 ) -> tuple[edge._KbPathState8616, list[int]]:
     """Evaluate the bound block's typed control condition under the current visit state."""
     comparison_proved = True
@@ -202,7 +221,10 @@ def _branch_successors(
         encoded = None if row.addr is None else ctx.machine_bytes.get(row.addr)
         if encoded is None or not domain._address_domain16_8616(encoded):
             return None
-        return path_load_value_8616(row, span, mem, ctx.initial_memory)
+        value = path_load_value_8616(row, span, mem, ctx.initial_memory)
+        if reads is not None:
+            reads.append((row, span, value))
+        return value
 
     before = ctx.work_limit - ctx.work_units
     budget = [before]
@@ -217,38 +239,44 @@ def _branch_successors(
         budget=budget, read_load=load, apply_repeat=repeat,
     )
     ctx.work_units += before - budget[0] + len(block.successor_addrs)
+    return bits, _selected_edges_8616(block, comparison_proved, selected)
+
+
+def _selected_edges_8616(block: IRBlock, comparison_proved: bool, selected: list[int | None]) -> list[int]:
+    """Keep a unique successor only when the comparison and terminal choice are proven."""
     if not comparison_proved:
-        return bits, []
+        return []
     if len(block.successor_addrs) == 1:
-        return bits, list(block.successor_addrs)
+        return list(block.successor_addrs)
     if len(selected) == 1 and selected[0] is not None and selected[0] in block.successor_addrs:
-        return bits, [selected[0]]
-    return bits, []
+        return [selected[0]]
+    return []
 
 
 def _counted_visits_8616(
     ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, blocks: Mapping[int, IRBlock],
     loop: ComparisonLoop8616, entry: domain._PathState8616, excluded: Collection[tuple[int, int]],
-) -> tuple[int, ...] | domain.Real16InvocationFailure8616 | None:
+) -> tuple[_CountedVisit8616, ...] | domain.Real16InvocationFailure8616 | None:
     """Preflight the entire itinerary on private known bits before recording any store."""
     bits = edge._KbPathState8616(edge._kb_seed_state_8616(entry.registers, entry.direction), entry.memory.copy())
-    visits: list[int] = []
+    visits: list[_CountedVisit8616] = []
     address = loop.header
     while address in loop.members and len(visits) < domain._PATH_STATE_ITERATION_LIMIT_8616:
         failure = domain._bind_path_block_before_transfer_8616(ctx, artifact, blocks[address], None)
         if failure is not None:
             return failure
-        visits.append(address)
-        bits, successors = _branch_successors(ctx, artifact, blocks[address], bits, None)
+        reads: list[tuple[IRInstr, tuple[int, int] | None, int | None]] = []
+        bits, successors = _branch_successors(ctx, artifact, blocks[address], bits, None, reads)
         failure = domain._census_resource_failure_8616(ctx)
         if failure is not None:
             return failure
         if len(successors) != 1 or (address, successors[0]) in excluded:
             return None
+        visits.append(_CountedVisit8616(address, successors[0], bits.registers, tuple(reads)))
         address = successors[0]
-    if not visits or (visits[-1], address) not in loop.outgoing or set(visits) != loop.members:
+    if not visits or (visits[-1].address, address) not in loop.outgoing or {v.address for v in visits} != loop.members:
         return None
-    return (*visits, address)
+    return tuple(visits)
 
 
 def walk_comparison_loop_8616(
@@ -264,10 +292,44 @@ def walk_comparison_loop_8616(
     return _walk_visits_8616(ctx, artifact, blocks, loop, entry, excluded, visits)
 
 
+def _replay_branch_8616(
+    ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
+    bits: edge._KbPathState8616, effects: list[RepeatedComparisonEffect8616],
+    visits: tuple[_CountedVisit8616, ...] | None, step: int, reuse: bool,
+    exact: domain._PathState8616, transfer: domain._PathState8616,
+) -> tuple[edge._KbPathState8616, list[int], bool] | domain.Real16InvocationFailure8616:
+    """Reuse only the prefix where all scalar branch inputs still agree."""
+    address = block.addr
+    visit = None
+    if visits is not None:
+        if step > len(visits) or visits[step - 1].address != address:
+            return domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+        visit = visits[step - 1]
+    # The two walks start with identical register bits. Once memory
+    # diverges or a repeat supplies extra inputs, recompute the suffix
+    # even if the same edge survives with different register bits.
+    if (reuse and visit is not None and not effects
+            and not repeated_comparison_encoding_8616(ctx.machine_bytes.get(address, b""))
+            and visit.matches(ctx, exact.memory)):
+        bits = edge._KbPathState8616(visit.registers, transfer.memory)
+        successors = [visit.successor]
+    else:
+        reuse = False
+        bits, successors = _branch_successors(ctx, artifact, block, bits, effects[0] if effects else None)
+    failure = domain._census_resource_failure_8616(ctx)
+    if failure is not None:
+        return failure
+    if visit is not None:
+        if successors != [visit.successor]:
+            return domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+        bits = edge._KbPathState8616(bits.registers, transfer.memory.copy())
+    return bits, successors, reuse
+
+
 def _walk_visits_8616(
     ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, blocks: Mapping[int, IRBlock],
     loop: ComparisonLoop8616, entry: domain._PathState8616, excluded: Collection[tuple[int, int]],
-    visits: tuple[int, ...] | None,
+    visits: tuple[_CountedVisit8616, ...] | None,
 ) -> ComparisonLoopExit8616 | domain.Real16InvocationFailure8616 | None:
     """Bind every visited row and require the same exact successor at each counted step."""
     exact = entry
@@ -275,6 +337,7 @@ def _walk_visits_8616(
     states: dict[int, domain._PathState8616] = {}
     address = loop.header
 
+    reuse = visits is not None
     step = 0
     allowance = (
         GuardedWalkBudget8616.start(ctx.work_limit - ctx.work_units, loop.visit_limit)
@@ -297,14 +360,10 @@ def _walk_visits_8616(
         )
         if isinstance(transfer, domain.Real16InvocationFailure8616):
             return transfer
-        bits, successors = _branch_successors(ctx, artifact, block, bits, effects[0] if effects else None)
-        failure = domain._census_resource_failure_8616(ctx)
-        if failure is not None:
-            return failure
-        if visits is not None:
-            if step >= len(visits) or successors != [visits[step]]:
-                return domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
-            bits = edge._KbPathState8616(bits.registers, transfer.memory.copy())
+        replay = _replay_branch_8616(ctx, artifact, block, bits, effects, visits, step, reuse, exact, transfer)
+        if isinstance(replay, domain.Real16InvocationFailure8616):
+            return replay
+        bits, successors, reuse = replay
         if len(successors) != 1 or (address, successors[0]) in excluded:
             return None
         exact = transfer

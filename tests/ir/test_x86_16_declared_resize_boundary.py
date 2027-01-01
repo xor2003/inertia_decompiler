@@ -793,7 +793,7 @@ def test_counted_preflight_reports_budget_on_last_branch(monkeypatch: pytest.Mon
     loop = loops.ComparisonLoop8616(frozenset({1}), 0, 1, frozenset({(1, 2)}), counted=True)
     seed = domain._PathState8616({}, PathMemory8616(), None)
 
-    def last_branch(context, artifact, block, bits, effect):
+    def last_branch(context, artifact, block, bits, effect, reads):
         context.work_units += 11
         return bits, successors
 
@@ -823,3 +823,62 @@ def test_writable_self_edge_requires_a_proved_exit(known: bool) -> None:
     assert (state["cx"], state["di"]) == (0, 0x303)
     memory = dict(point.callsite_memory.known)
     assert bytes(memory[(state["es"] << 4) + offset] for offset in range(0x300, 0x303)) == b"AAA"
+
+
+def test_counted_scalar_copy_proves_each_branch_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The private itinerary already resolved the scalar visits before replaying stores."""
+    from inertia.ir import real16_comparison_loop8616 as loops
+
+    evaluate = loops._branch_successors
+    visits = []
+
+    def record(context, artifact, block, bits, effect, reads=None):
+        result = evaluate(context, artifact, block, bits, effect, reads)
+        visits.append((block.addr, result[1]))
+        return result
+
+    preflight = loops._counted_visits_8616
+    expected = []
+
+    def trace(*args):
+        itinerary = preflight(*args)
+        assert isinstance(itinerary, tuple)
+        expected.extend((visit.address, [visit.successor]) for visit in itinerary)
+        return itinerary
+
+    monkeypatch.setattr(loops, "_counted_visits_8616", trace)
+    monkeypatch.setattr(loops, "_branch_successors", record)
+    point = _counted_copy_point(2)
+    assert point.complete, point.failure
+    assert expected and [v for v in visits if v[0] in {a for a, _ in expected}] == expected
+
+
+def test_counted_divergent_read_rechecks_the_remaining_branches(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A changed input invalidates the suffix even when the first successor still agrees."""
+    from inertia.ir import real16_comparison_loop8616 as loops
+
+    preflight = loops._counted_visits_8616
+    evaluate = loops._branch_successors
+    expected = []
+    replayed = []
+
+    def change_observation(*args):
+        itinerary = preflight(*args)
+        assert isinstance(itinerary, tuple)
+        index = next(i for i, visit in enumerate(itinerary) if visit.reads)
+        visit = itinerary[index]
+        row, span, value = visit.reads[0]
+        changed = (row, span, 0 if value is None else value ^ 1)
+        expected.extend(step.address for step in itinerary[index:])
+        return (*itinerary[:index], replace(visit, reads=(changed, *visit.reads[1:])), *itinerary[index + 1:])
+
+    def record(context, artifact, block, bits, effect, reads=None):
+        if reads is None:
+            replayed.append(block.addr)
+        return evaluate(context, artifact, block, bits, effect, reads)
+
+    monkeypatch.setattr(loops, "_counted_visits_8616", change_observation)
+    monkeypatch.setattr(loops, "_branch_successors", record)
+    point = _counted_copy_point(2)
+    assert point.complete, point.failure
+    assert expected and [addr for addr in replayed if addr in expected] == expected
