@@ -492,6 +492,39 @@ def _live_boot_target_8616(
     return record
 
 
+def _live_leaf_control_bound_8616(ctx: domain._PathCensusContext8616, body: IRFunctionArtifact) -> bool:
+    """Bind pending relative jumps to the live CS only across a CS-preserving leaf."""
+    from . import invocation_indirect_target as indirect
+    from .entry_jump_domain import _instruction_gate_8616
+    from .vex_terminal_jump import TerminalJumpRefusalReason8616
+
+    pending = tuple(row for block in body.blocks for row in block.refusals)
+    if body.refusals != pending:
+        return False
+    if not pending:
+        return True
+    for block in body.blocks:
+        addr = block.addr
+        transfers = (addr,) if block.refusals else ()
+        if any(_instruction_gate_8616(block, addr, i == len(block.instrs) - 1, row, transfers) is not None
+               for i, row in enumerate(block.instrs)):
+            return False
+        if not block.refusals:
+            continue
+        if len(block.refusals) != 1 or block.refusals[0].kind != TerminalJumpRefusalReason8616.SELECTOR_WINDOW_UNPROVED:
+            return False
+        native = indirect._native_block(ctx.project, addr)
+        if native is None:
+            return False
+        fresh, opaque = indirect._discovery_block(native)
+        if opaque or not fresh.instrs or fresh.instrs[-1].addr != block.instrs[-1].addr:
+            return False
+        target = indirect._return_path_jump_8616(ctx, native, fresh)
+        if target is None or block.successor_addrs != (target,):
+            return False
+    return True
+
+
 def _cross_live_boot_leaf_8616(
     ctx: domain._PathCensusContext8616, record: EntryDomainCallPreservation8616,
     registers: dict[str, int], memory: PathMemory8616, direction: bool | None,
@@ -506,7 +539,7 @@ def _cross_live_boot_leaf_8616(
     body = domain.real16_native_census_import_8616(ctx.project, boundary)
     if (body is None or not domain.closed_ir_boundary_cfg_8616(boundary, body)
             or not domain._instruction_census_matches_8616(boundary, body)
-            or body.refusals or any(b.refusals for b in body.blocks)):
+            or not _live_leaf_control_bound_8616(ctx, body)):
         return domain.Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
     ctx.work_units += sum(len(b.instrs) + 1 for b in body.blocks)
     if any(row.op == "CALL" for b in body.blocks for row in b.instrs):
