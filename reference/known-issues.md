@@ -13369,3 +13369,12 @@ blocks. Measure which blocks actually need detached IR while
 protecting every fetched byte. Shared exhaustion later occurs at
 0x12cd. Strict GP194f still reports call_preservation_unproved
 and terminal_jump_selector_window_unproved.
+
+### GP195 DENSW reaches 0x1525 in the 0x14a6 simulation
+
+The first installed GP149 excess is local at 20068. The narrower
+source trace found the same counts on return from block 0x1525.
+The triggering row is unknown. Inspect the 86-block feasible scope
+and optional refinement first. Shared exhaustion later at 0x12cd
+and strict call_preservation_unproved and
+terminal_jump_selector_window_unproved remain open.

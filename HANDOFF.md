@@ -8,6 +8,15 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP195 (d95870876). 133 focused and 340 adjacent native tests passed.
+Conditional DENSW 255/255, dispatch 16/16, all mutations detected.
+Strict still fails. GP149 local stop reached block 0x1525 of 0x14a6,
+exact triggering row unavailable. See .cache/agent-tool-output/cov-1224/gp195/
+edge.json and stop2.log. Investigate why _callee_feasible_scope_8616
+retains 86 blocks before simulation. Check actual transfer order and
+remaining optional work versus the 0x1630 control. Keep unconditional
+proof separate from declared runs. No changes to limits or budgets.
+
 GP194 (374734949). 99 focused and 340 adjacent native tests passed.
 Conditional DENSW 255/255, dispatch 16/16, three mutations detected.
 Strict remains open. Use .cache/agent-tool-output/cov-1224/gp194/

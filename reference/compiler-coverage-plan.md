@@ -89,6 +89,45 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP195 Transfer a complete fresh native inventory, 1 January 2027
+
+d95870876. In gp195/keys.log the terminal 0x1630 and scoped 0x12b3
+requests each selected 86 blocks of 0x14a6, 5262 rows and no truncated
+prefixes. The second request cost 5520 units. A canonical warm fetch
+already yields a detached clone. When an exact whole scoped selection
+needs no retained projection, index that clone, verify source currency
+and membership, then transfer it once. Never publish the same graph
+as a private projection or a memo. Keep the normal copy for borrowed
+rows, terminal prefixes, partial inventories and retained projections.
+No sharing with the terminal caller. All fetched bytes stay protected.
+
+Evidence .cache/agent-tool-output/cov-1224/gp195/. The new two-block
+test in tests/ir/test_native_prefix_copy.py failed at 46 units against
+a ceiling of 4. It now passes including mutation isolation. A borrowed
+complete inventory still detaches. 133 source passed in 36.57s, 133
+native in 28.07s, 340 adjacent in 97.57s and 53 installed in 9.69s.
+Scoped lint-iteration exit 2 and ty exit 1 (542 diagnostics) unchanged
+after normalization. No broad gates.
+
+Repeat GP192 managed probe. Installed edge.json exit 1 in 40.38s
+without deadline expiry. Simulation at 0x12b3 starts at 4744 versus
+10092 local. First excess 20068/20000, shared 125230/128000. 5214 raw,
+normalized and classified, 5213 materialized, one failure. The installed
+budget_site is null. Source stop.log timed out early. stop2.log reproduces
+the same first excess and shows 0x14a6 simulation starting at 17184
+with all 86 blocks, returning at block 0x1525 (118 rows). It does not
+identify a specific triggering instruction. Both source runs crossed
+the request deadline. Installed 0x1254 unreachable, then 0x12cd shared
+work exhaustion. Final shared 128925.
+
+GP191 DOS commands using gp195-dos and gp195f-dos. Conditional
+full_program 255/255 in 106.04s, dispatch 16/16 in 5.22s. Both bodies
+identical to GP194, all three scalar calls retained. Return 254, store 2
+and branch 1 detected as behavior_failed. Strict decompile_failed in
+69.93s. Both suite exits 1. No new accepted cell.
+
+20:37:13 to 20:57:14 CET, 20m01s wall including build and replay waits.
+
 ### GP194 Carry immutable whole-block comparisons, 1 January 2027
 
 374734949. The GP193 source run in gp194/dups.log encountered 32
