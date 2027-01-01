@@ -89,6 +89,51 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP179 Compare the canonical node table without rebuilding wrappers, 1 January 2027
+
+The 0x129a automatic capture experiment declined on structural cost:
+962 simulation units versus a lower bound of 973, before any ownership
+or native rebinding costs. Source-only watch.py requested optional
+capture for the isolated 0x1634 managed target at 0x129f. The instrumented
+run did not prove the target. Leave automatic capture disabled.
+In a separate native GP149 diagnostic, 420 of 5207 sampled stacks
+had the frozen record generator as the first retained frame. That run
+expired at 59097 shared units and cannot establish end-to-end speed.
+
+762f09eea. The exported frozen node wrappers were the very objects
+used by graph equality. Forcing a write to one wrapper changed a seal
+comparison (red in 8.20 s). Keep the encoder's detached immutable keys
+in canonical order, materialize named records on read and compare and
+hash the complete ordered keys directly. A forced edit to a reader's
+wrapper no longer changes equality, hash or subsequent exports.
+The records property keeps its shape. The internal dataclass field
+changed from records to _record_keys, affecting generic asdict output.
+No canonical wire format, refusal comparison or numeric budget changed.
+
+Scoped lint and ty passed. Source 125 passed, verified Cython 234
+passed, backend loader 10 passed. No full gates.
+Twenty alternating pairs of twelve native captures each on the GP176
+80-block fixture (only 22 unique nodes) took 1.8% less median paired
+CPU time, 0.7% less with two comparisons. For the actual DENSW 0x1226
+artifact, 55 blocks and 9847 records, verify every exported field
+against the previous build, then time capture and two comparisons
+against separately captured snapshots. Faster in 17/20 pairs with
+median paired ratio 0.8144. This 18.6% reduction applies only to this
+operation. No whole-program speedup inferred.
+
+Installed 125 passed. Managed GP149 expired before a row for 0x12b3
+at 112375/128000 shared units. Last row 0x1630 had 1580 facts at
+each stage and zero fact failures. DENSW msc51-small conditional
+full_program passed 255/255. Both C files matched GP178 exactly,
+including three scalar calls. All 16 dispatch inputs agreed and
+RET 254, STORE 2 and BRANCH 1 each gave behavior_failed. Strict
+decompile_failed with terminal_jump_selector_window_unproved and
+call_preservation_unproved. Both suite exits 1. No new credit.
+See .cache/agent-tool-output/cov-1224/gp179/ (b.log, profile.json,
+frames, direct.py, direct.log, edge.json) and .cache/gp179{,f}-dos/.
+
+15:07:33 to 15:27:42 CET, 20m09s wall including build and test waits.
+
 ### GP178 Recheck a tail resize with an earlier version query, 1 January 2027
 
 The joined MZ now has a native KvikDOS variant with its required

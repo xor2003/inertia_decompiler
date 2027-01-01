@@ -13226,3 +13226,11 @@ ordered scratch receipts and saved work before enabling capture.
 Keep DOSBox and nested effects outside this verified scope.
 Closure requires the unchanged managed probe and strict DENSW.
 See plan GP178 and .cache/agent-tool-output/cov-1224/gp178/edge.json.
+
+### GP179 Graph records detached, managed deadline still open
+
+The graph record exposure regression passes. Automatic 0x129a capture
+would cost more than simulation. GP149 expired after 0x1630 before
+recording the 0x12b3 row. Isolate the crossing with all prior evidence
+and replay the unchanged worker. No measured work exhaustion or new
+strict acceptance. See plan GP179 and gp179/edge.json.

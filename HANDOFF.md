@@ -8,6 +8,17 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP179 (762f09eea). Automatic capture at 0x129a costs at least 973
+for only 962 simulation units, so leave it off. Direct native graph
+capture and two comparisons on the real DENSW startup graph cost
+18.6% less CPU by paired median. No end-to-end claim. Managed GP149
+expired at 112375/128000 after 0x1630. Strict DENSW remains unproved.
+Next isolate 0x12b3 with preceding records and separate the remaining
+15625 shared units from the deadline. Inspect repro_entry_projection
+and the existing prefix preparation path. Record row and first typed
+failure for that crossing before optimizing further. Keep all gates.
+Evidence .cache/agent-tool-output/cov-1224/gp179/ and .cache/gp179{,f}-dos/.
+
 GP178 (dadc7c51d). The joined explicit version and KvikDOS tail
 resize fixture now passes with high savings advice, including MCB
 and staged-write controls. Source and installed 15 passed, native
