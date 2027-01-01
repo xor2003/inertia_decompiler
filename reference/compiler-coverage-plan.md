@@ -89,6 +89,36 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP203 Verify backward near calls in a live boot frame, 1 January 2027
+
+9ffc44001. Evidence .cache/agent-tool-output/cov-1224/gp203/. When the
+independent binding lacks only a selector window, check the current E8,
+CS, decoded destination and saved IP at SS:SP for this visit. Replay only
+a closed native leaf and meet its verified C3 exits. Keep independent
+binding unchanged. The small loop now crosses a backward call. Nested
+calls, a forged return word and stale code stay refused. A changed BP
+loses its constant across visits.
+
+Scoped lint, ty and architecture check passed. Four focused cases passed
+after the initial red reproducer. Eight files passed with both source
+and native module (371 each, one warning, 160.25s and 153.70s).
+Installed GP141f DENSW child prefix (37.83s, exit 1) moves from
+call_boundary_unproven to coverage_unbound at 0x11c8, target 0x1110.
+Raw/normalized/classified/materialized/failed 523/523/523/522/1,
+111915 shared units, no deadline. Independent child still refuses
+selector_window_unproved (1/1/0/0/1). See installed.json and independent.json.
+
+Real DOS dense_switch@msc51-small in .cache/gp203-dos (102.34s)
+remains conditional full_program 255/255. Both generated bodies match
+GP201 byte for byte with three scalar dispatch calls. Dispatch 16/16
+matched. RET, STORE and BRANCH controls returned 254, 2 and 1 and all
+failed comparison. Strict .cache/gp203f-dos (58.03s) still fails with
+call_preservation_unproved and terminal_jump_selector_window_unproved.
+Both suite exits 1. No unconditional acceptance. Next verify the indirect
+edges at 0x1110 and the nested call at 0x1116 before widening traversal.
+
+22:39:23 to 22:55:10 CET, 15m47s wall including build and replay waits.
+
 ### GP202 Isolate independent call evidence before loop replay, 1 January 2027
 
 5fe54a6a2. Evidence .cache/agent-tool-output/cov-1224/gp202/. Use

@@ -8,6 +8,14 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP203 (9ffc44001). Reuse the GP202 input below with --boot-child
+0x11c8 --boot-child-prefix --boot-with-prefix in place of
+--boot-independent-child 0x11c8. See gp203/installed.json row 20.
+Live near frame now binds, then coverage_unbound at 0x11c8.
+Next check the 12 provisional switch edges for 0x1110 with the
+authenticated selector and verify the nested 0x1116 call separately.
+Keep GP202 as a negative control. DOS still conditional only.
+
 GP202 (5fe54a6a2). Fastest DENSW check uses GP141f DENSW.EXE and its
 receipt with tools.dev.repro_entry_projection 0x11a0 --boot-call
 0x12b3 --boot-independent-child 0x11c8. Installed 2.83s wall. See

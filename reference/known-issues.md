@@ -13442,3 +13442,11 @@ the GP138 CS hypothesis or use the pending loop premise to prove
 itself. The existing selector scope and native call binding owners
 must authenticate any narrower selector set. Preserve the GP202
 refusal when only a decoded edge is available.
+
+### GP203 DENSW boot child coverage
+
+The live frame at 0x11c8 now identifies 0x1110. The IR nested return
+check still lacks closed coverage. The 12 candidate switch edges need
+independent table and path evidence and the call at 0x1116 needs return
+evidence. Reproduce with the GP203 handoff command. Require complete
+child replay and strict DOS acceptance before closing this issue.
