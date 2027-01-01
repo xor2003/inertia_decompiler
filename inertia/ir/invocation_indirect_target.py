@@ -2,7 +2,7 @@
 """Invocation-bound discovery of one native indirect destination.
 
 Layer: IR.
-Responsibility: evaluate an acyclic native prefix using the existing scalar and
+Responsibility: evaluate a bounded native prefix using the existing scalar and
 path-memory semantics, from a caller's transported call-row state or from a
 declared entry's own seed. A result is conditional discovery, never closed function
 coverage or permission to register a universal successor.
@@ -15,8 +15,9 @@ from __future__ import annotations
 import builtins
 import dataclasses
 import operator
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from hashlib import sha256
+from itertools import chain
 from typing import Protocol, cast
 
 import cython
@@ -33,7 +34,7 @@ from . import real16_nested_return as nested
 from . import vex_import as importer
 from .core import IRBlock, IRFunctionArtifact, IRValue
 from .real16_fused_caller_prefix import FusedCallerPrefix8616
-from .real16_path_memory8616 import restore_path_memory_8616
+from .real16_path_memory8616 import PathMemory8616, restore_path_memory_8616
 from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
 from .vex_import import IRImportRefusalReason8616, _block_to_ir
 
@@ -166,12 +167,12 @@ def _declared_discovery_context_8616(
         return None
     if (
         census._recompute_validated_boot_8616(boot, boot_recompute) is not None
-        or operator.ne(sha256(evidence.source).hexdigest(), evidence.image.file_sha256)
+        or operator.ne(sha256(cast(bytes, evidence.source)).hexdigest(), evidence.image.file_sha256)
     ):
         return None
     initial_memory = census._invocation_initial_memory_for_authority_8616(evidence, admission)
     seeded = census._declared_entry_state_8616(project, evidence, admission)
-    if initial_memory is None or isinstance(seeded, census.Real16InvocationFailure8616):
+    if initial_memory is None or not isinstance(seeded, tuple):
         return None
     selector, state = seeded[0], seeded[1]
     seed_authority = _declared_seed_authority_8616(project, admission, boot, boot_recompute)
@@ -187,7 +188,7 @@ def _declared_discovery_context_8616(
         environment_digest=evidence.environment_digest, environment=evidence.environment,
         arena=evidence.arena, service_consumptions=[], stop_block_addr=None,
         callsite_addr=None, callsite_call_state=None, callsite_memory=None,
-        manifest={(base, len(data)) for base, data in iter(evidence.image.chunks)},
+        manifest={(base, len(data)) for base, data in iter(cast(tuple[tuple[int, bytes], ...], evidence.image.chunks))},
         machine_bytes={}, native_blocks={}, checked_stores=0, censused_callees=set(),
         raw_facts=set(), normalized_facts=set(), classified_facts=set(), materialized_facts=set(),
         failures=0, work_units=0, work_limit=census._CENSUS_WORK_LIMIT_8616,
@@ -207,9 +208,9 @@ def _discover(
     if not _producers_current() or type(invocation) is not census.Real16InvocationDomain8616 or not invocation.complete:
         return None
     surface = census._retained_parent_census_surface_8616(invocation)
-    if surface is None or invocation.callsite_memory is None:
+    if not isinstance(surface, tuple) or invocation.callsite_memory is None:
         return None
-    caller, _ = surface
+    caller, caller_boundary = surface
     block = census._callsite_block_8616(caller, invocation.callsite_addr)
     if isinstance(block, census.Real16InvocationFailure8616):
         return None
@@ -238,7 +239,14 @@ def _discover(
         environment_digest=evidence.environment_digest, environment=evidence.environment,
         arena=evidence.arena, service_consumptions=[], stop_block_addr=None, callsite_addr=None,
         callsite_call_state=None, callsite_memory=None,
-        manifest={(base, len(data)) for base, data in iter(evidence.image.chunks)},
+        # The caller is protected from the first store. The census adds
+        # each fetched block before transfer. Check future fetches against
+        # the accumulated write overlay before sealing this discovery.
+        manifest=(
+            {(caller_boundary.addr, caller_boundary.size)}
+            if type(invocation.chain) in (census.RawBootEntrySurface8616, census.DeclaredFunctionEntryLink8616)
+            else {(base, len(data)) for base, data in iter(cast(tuple[tuple[int, bytes], ...], evidence.image.chunks))}
+        ),
         machine_bytes={}, native_blocks={}, checked_stores=0, censused_callees=set(),
         raw_facts=set(), normalized_facts=set(), classified_facts=set(), materialized_facts=set(),
         failures=0, work_units=0, work_limit=census._CENSUS_WORK_LIMIT_8616,
@@ -263,7 +271,7 @@ def _walk_sealed_8616(
     if walked is None:
         return None
     return _seal(
-        ctx, invocation, decoded_call, walked[0], walked[1], walked[2], walked[3], seed_authority,
+        ctx, invocation, decoded_call, walked[0], walked[1], walked[2], walked[3], walked[4], seed_authority,
     )
 
 
@@ -274,7 +282,7 @@ def _walk(
 ) -> tuple | None:
     """Visit a bounded unique native path, preserving all scalar/store checks.
 
-    Returns ``(head, block, target, spans)`` at the first pending indirect
+    Returns ``(head, block, target, spans, memory)`` at the first pending indirect
     terminal whose destination the live state determines, else ``None``.
     Only declared entries may cross a verified probe. Every successor must
     be unique under the live state, including the probe's return frame.
@@ -291,7 +299,7 @@ def _walk(
     if type(target) is not int:
         return None
     path.spans.update(ctx.machine_bytes)
-    return (head, block, target, path.spans)
+    return (head, block, target, path.spans, transfer[1].memory)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -334,6 +342,30 @@ class _NativeExtent(Protocol):
     size: int
 
 
+def _native_fallthrough_8616(native: object, block: IRBlock) -> IRBlock | None:
+    """Keep an ordinary native split out of indirect destination discovery.
+
+    The importer can synthesize a pending JMP when asked to expose an
+    opaque tail. Require both its literal next PC and the original
+    refusal-free successor before following the unmodified rows.
+    """
+    end = block.addr + cast(_NativeExtent, native).size
+    if not block.instrs or block.successor_addrs != (end,):
+        return None
+    tail = block.instrs[-1]
+    if tail.op != "JMP" or len(tail.args) != 1:
+        return None
+    value = tail.args[0]
+    if not isinstance(value, IRValue) or value.const != end:
+        return None
+    raw, _, _ = _block_to_ir(native)
+    if raw.refusals or not raw.instrs or raw.successor_addrs != (end,):
+        return None
+    if any(row.op in ("JMP", "CJMP", "CALL", "RET") for row in raw.instrs):
+        return None
+    return raw
+
+
 def _discovery_step_8616(
     ctx: census._PathCensusContext8616, current: int, admission: DeclaredFunctionEntryAdmission8616 | None,
     stop_at_return: bool,
@@ -352,6 +384,10 @@ def _discovery_step_8616(
         if block.refusals and not pending:
             expected = _return_path_jump_8616(ctx, native, block)
             return None if expected is None else (block, False, expected)
+    if pending:
+        straight = _native_fallthrough_8616(native, block)
+        if straight is not None:
+            return straight, False, straight.successor_addrs[0]
     if not _supported_block(block, admission is not None):
         return None
     return block, pending and not stop_at_return, None
@@ -361,6 +397,69 @@ _CallHandler8616 = Callable[
     [census._PathCensusContext8616, IRFunctionArtifact, IRBlock, DeclaredFunctionEntryAdmission8616 | None],
     tuple[int, census._PathState8616] | None,
 ]
+
+
+def _scan_step_8616(
+    ctx: census._PathCensusContext8616, head: int, block: IRBlock, state: census._PathState8616,
+) -> census._PathState8616 | census.Real16InvocationFailure8616 | None:
+    """Consume one authenticated REP comparison including its internal backedge.
+
+    VEX exposes the repeat micro-loop. Only a decoded single instruction
+    with the matching fallthrough can use the whole-instruction transfer.
+    The raw block stays intact and scalar fallback never authorizes exit.
+    """
+    addr = block.addr
+    if block.refusals or set(block.successor_addrs) != {addr, addr + 2}:
+        return None
+    encoded = census._loaded_bytes_8616(ctx.project, addr, 2)
+    if not isinstance(encoded, bytes) or census.decoded_repeated_comparison_8616(ctx.project, addr, encoded) is None:
+        return None
+    whole = dataclasses.replace(block, successor_addrs=(addr + len(encoded),))
+    if not census.repeated_store_candidate_shape_8616(whole, encoded):
+        return None
+    failure = census._census_block_bytes_8616(ctx, block, stop_after=None)
+    if failure is not None:
+        return failure
+    if ctx.machine_bytes.get(addr) != encoded:
+        return census.Real16InvocationFailure8616.NATIVE_BYTES_MISMATCH
+    ctx.callsite_addr = addr
+    cast(dict[int, dict[int, IRBlock]], ctx.native_blocks)[head] = {addr: whole}
+    effects: list[census.RepeatedComparisonEffect8616] = []
+    result = census._prepare_ordinary_path_block_8616(
+        ctx, IRFunctionArtifact(head, (whole,)), whole, state, None, effects,
+    )
+    if isinstance(result, census.Real16InvocationFailure8616):
+        return result
+    if not isinstance(result, census._PathState8616) or len(effects) != 1:
+        return census.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+    return result
+
+
+def _advance_discovery_8616(
+    ctx: census._PathCensusContext8616, head: int, block: IRBlock, state: census._PathState8616,
+    admission: DeclaredFunctionEntryAdmission8616 | None, cross: _CallHandler8616, expected: int | None,
+    spans: dict[int, bytes],
+) -> tuple[int, census._PathState8616] | census.Real16InvocationFailure8616 | None:
+    """Advance one supported native block without publishing partial transfer facts."""
+    scan = _scan_step_8616(ctx, head, block, state)
+    if isinstance(scan, census.Real16InvocationFailure8616):
+        return scan
+    if scan is not None:
+        spans.update(ctx.machine_bytes)
+        return block.addr + 2, scan
+    artifact = IRFunctionArtifact(head, (block,))
+    transfer = _transfer_discovery_block(ctx, artifact, block, state)
+    if not isinstance(transfer, tuple):
+        return transfer
+    prefix, result = transfer
+    terminal = block.instrs[-1]
+    if terminal.op == "CALL":
+        return cross(ctx, artifact, block, admission)
+    spans.update(ctx.machine_bytes)
+    target = _target(block, prefix) if terminal.op in ("JMP", "CJMP") else expected
+    if type(target) is not int or (expected is not None and target != expected):
+        return None
+    return target, result
 
 
 def _walk_to_stop_8616(
@@ -373,11 +472,11 @@ def _walk_to_stop_8616(
     spans: dict[cython.longlong, bytes] = {}
     previous = None
     current = head
-    # A full caller replay may revisit a loop with changed memory. Each
+    # A bound invocation or full caller replay may revisit a loop. Each
     # transferred block still charges the local and shared census budgets.
     cross = _declared_probe_return if call_handler is None else call_handler
     for _ in range(64 if call_handler is None else ctx.work_limit):
-        if (call_handler is None and current in visited) or not (ctx.selector << 4) <= current < (ctx.selector << 4) + 0x10000:
+        if (admission is not None and call_handler is None and current in visited) or not (ctx.selector << 4) <= current < (ctx.selector << 4) + 0x10000:
             return None
         visited.add(current)
         step = _discovery_step_8616(ctx, current, admission, stop_at_return)
@@ -387,23 +486,10 @@ def _walk_to_stop_8616(
         if stop or current == stop_before:
             return _DiscoveryStop8616(previous, block, state, spans)
         previous = current
-        terminal = block.instrs[-1]
-        artifact = IRFunctionArtifact(head, (block,))
-        transfer = _transfer_discovery_block(ctx, artifact, block, state)
-        if not isinstance(transfer, tuple):
-            return transfer
-        prefix, result = transfer
-        if terminal.op == "CALL":
-            resumed = cross(ctx, artifact, block, admission)
-            if resumed is None:
-                return None
-            current, state = resumed
-            continue
-        spans.update(ctx.machine_bytes)
-        target = _target(block, prefix)
-        if type(target) is not int or (expected is not None and target != expected):
-            return None
-        current, state = target, result
+        advanced = _advance_discovery_8616(ctx, head, block, state, admission, cross, expected, spans)
+        if not isinstance(advanced, tuple):
+            return advanced
+        current, state = advanced
     return None
 
 
@@ -437,7 +523,7 @@ def _transfer_discovery_block(
     ctx.callsite_addr = block.instrs[-1].addr
     if census._census_block_bytes_8616(ctx, block, stop_after=None) is not None:
         return None
-    ctx.native_blocks[artifact.function_addr] = {block.addr: block}
+    cast(dict[int, dict[int, IRBlock]], ctx.native_blocks)[artifact.function_addr] = {block.addr: block}
     prefix = census._prepare_ordinary_path_block_8616(ctx, artifact, block, state, None)
     if isinstance(prefix, census.Real16InvocationFailure8616):
         return prefix
@@ -534,10 +620,31 @@ def _target(block: IRBlock, prefix: FusedCallerPrefix8616) -> int | None:
     return None
 
 
+def _unwritten_fetches_8616(
+    ctx: census._PathCensusContext8616, memory: PathMemory8616, spans: Iterable[tuple[int, bytes]],
+) -> bool:
+    """Exclude prior writes even to a later block or the pending destination.
+
+    The caller and every block already fetched are protected at store time.
+    The final path overlay also remembers same-value and unknown writes
+    before the destination was decoded. A tainted overlay proves nothing.
+    """
+    if memory.tainted:
+        return False
+    for start, data in spans:
+        ctx.work_units += len(data)
+        if census._census_resource_failure_8616(ctx) is not None:
+            return False
+        for address in range(start, start + len(data)):
+            if address in memory.known or address in memory.unknown:
+                return False
+    return True
+
+
 def _seal(
     ctx: census._PathCensusContext8616, invocation: census.Real16InvocationDomain8616,
     decoded_call: DecodedDirectCallsite8616, head: cython.longlong, block: IRBlock, target: cython.longlong,
-    spans: object,
+    spans: dict[int, bytes], memory: PathMemory8616,
     seed_authority: object,
 ) -> InvocationIndirectTarget8616 | None:
     """Keep fresh source authority and closed resource/effect accounting."""
@@ -547,7 +654,10 @@ def _seal(
     if not (ctx.selector << 4) <= target < (ctx.selector << 4) + 0x10000:
         return None
     decoded = census._machine_census_8616(ctx, target)
-    if isinstance(decoded, census.Real16InvocationFailure8616) or target not in decoded:
+    if not isinstance(decoded, dict) or target not in decoded:
+        return None
+    destination = ((addr, pair[1]) for addr, pair in decoded.items())
+    if not _unwritten_fetches_8616(ctx, memory, chain(spans.items(), destination)):
         return None
     size, encoded = decoded[target]
     if operator.ne(census._loaded_bytes_8616(ctx.project, target, size), encoded):
@@ -569,7 +679,7 @@ def _seal(
 def _seal_declared_8616(
     ctx: census._PathCensusContext8616, admission: DeclaredFunctionEntryAdmission8616,
     boot: object, boot_recompute: Callable[[object], object] | None, seed_authority: object,
-    head: cython.longlong, block: IRBlock, target: cython.longlong, spans: object,
+    head: cython.longlong, block: IRBlock, target: cython.longlong, spans: dict[int, bytes],
 ) -> DeclaredEntryIndirectTarget8616 | None:
     """Keep the declaration's fresh authority and closed resource/effect accounting."""
     terminal = block.instrs[-1]
@@ -578,7 +688,7 @@ def _seal_declared_8616(
     if not (ctx.selector << 4) <= target < (ctx.selector << 4) + 0x10000:
         return None
     decoded = census._machine_census_8616(ctx, target)
-    if isinstance(decoded, census.Real16InvocationFailure8616) or target not in decoded:
+    if not isinstance(decoded, dict) or target not in decoded:
         return None
     size, encoded = decoded[target]
     if operator.ne(census._loaded_bytes_8616(ctx.project, target, size), encoded):

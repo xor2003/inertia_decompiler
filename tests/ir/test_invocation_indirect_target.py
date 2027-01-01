@@ -68,9 +68,9 @@ def _switch_world(argument: int, *, known_argument: bool = True, probe: bytes = 
     return project, boot, old, caller, module, census.declared_environment_digest_8616(environment)
 
 
-def _fixture(argument: int, *, table: bool = True, known_argument: bool = True):
+def _fixture(argument: int, *, table: bool = True, known_argument: bool = True, switch: bytes | None = None):
     """Declare a genuine CALL prefix, without declaring callee effects."""
-    project, boot, old, caller, module, digest = _switch_world(argument, known_argument=known_argument)
+    project, boot, old, caller, module, digest = _switch_world(argument, known_argument=known_argument, switch=switch)
     boundary = exact_function_range_boundary_8616(project, 0x1020, 0x1020 + len(caller))
     assert boundary is not None
     artifact = census.real16_native_census_import_8616(project, boundary)
@@ -166,3 +166,65 @@ def test_mutation_during_final_invocation_replay_refuses(monkeypatch: pytest.Mon
     replays = 0
     assert discover_invocation_indirect_target_8616(invocation, decoded) is None
     assert replays == mutate_at
+
+
+@pytest.mark.parametrize("offset", [0x200, 0x20, 0x30A, 0x312, 0x321])
+def test_image_spill_protects_caller_current_future_and_destination_bytes(offset: int) -> None:
+    """Only the non-code slot can carry a target across two fetched blocks."""
+    code = b"\xc7\x06" + offset.to_bytes(2, "little") + bytes.fromhex("2003 eb00 ff26")
+    code += offset.to_bytes(2, "little")
+    switch = code.ljust(0x16, b"\x90") + bytes.fromhex("40 c3")
+    invocation, decoded = _fixture(2, switch=switch.ljust(len(SWITCH), b"\x90"))
+    result = discover_invocation_indirect_target_8616(invocation, decoded)
+    if offset == 0x200:
+        assert result is not None and result.target == 0x1320
+    else:
+        assert result is None
+
+
+def test_image_spill_pop_keeps_actual_near_return_target() -> None:
+    """The callee pops the imported CALL frame and dispatches through the saved word."""
+    switch = bytes.fromhex("8f060002 ff260002").ljust(len(SWITCH), b"\x90")
+    invocation, decoded = _fixture(2, switch=switch)
+    result = discover_invocation_indirect_target_8616(invocation, decoded)
+    assert result is not None
+    assert result.target == 0x1027
+    assert result.instruction_addr == 0x130E
+
+
+def test_image_spill_scan_boundary_is_not_an_indirect_target() -> None:
+    """A native block split before REP cannot discharge the pending dispatch."""
+    switch = bytes.fromhex("8f060002 bf0000 f2ae ff260002").ljust(len(SWITCH), b"\x90")
+    invocation, decoded = _fixture(2, switch=switch)
+    result = discover_invocation_indirect_target_8616(invocation, decoded)
+    assert result is None  # No initial CX or ES to prove the scan.
+
+
+def test_image_spill_crosses_bound_zero_count_scan() -> None:
+    """A zero-count REP needs no ES bytes and preserves the saved return."""
+    switch = bytes.fromhex("8f060002 b90000 f2ae ff260002").ljust(len(SWITCH), b"\x90")
+    invocation, decoded = _fixture(2, switch=switch)
+    result = discover_invocation_indirect_target_8616(invocation, decoded)
+    assert result is not None
+    assert (result.instruction_addr, result.target) == (0x1313, 0x1027)
+
+
+def test_image_spill_scan_transports_the_proven_destination_index() -> None:
+    """Read the two saved IP bytes with REPNE SCASB, then jump through DI minus two."""
+    code = bytes.fromhex("8f060002 8cd8 8ec0 31c0 bf0002 b90200 fc f2ae ff65fe")
+    invocation, decoded = _fixture(2, switch=code.ljust(len(SWITCH), b"\x90"))
+    result = discover_invocation_indirect_target_8616(invocation, decoded)
+    assert result is not None
+    assert result.target == 0x1027
+
+
+@pytest.mark.parametrize("count", [3, 0])
+def test_image_spill_replays_only_bounded_known_iterations(count: int) -> None:
+    """A known finite counter may revisit the copy block within the existing walk budget."""
+    code = bytes.fromhex("8f060002 b9") + count.to_bytes(2, "little") + bytes.fromhex("43 49 75fc ff260002")
+    invocation, decoded = _fixture(2, switch=code.ljust(len(SWITCH), b"\x90"))
+    result = discover_invocation_indirect_target_8616(invocation, decoded)
+    if count:
+        assert result is not None and result.target == 0x1027
+    else:
+        assert result is None
