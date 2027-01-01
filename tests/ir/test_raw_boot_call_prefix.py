@@ -73,7 +73,7 @@ def _recompute(boot: object) -> object:
 
 def _prefix_world(
     *, second_call: bool = False, returns: bool = True, nested: bool = False, joined: bool = False,
-    callee_code: bytes | None = None,
+    callee_code: bytes | None = None, services: bool = False,
 ) -> tuple:
     """Retain genuine bytes, frontend census and raw native IR.
 
@@ -88,6 +88,8 @@ def _prefix_world(
     image[:2] = bytes.fromhex("eb1e")
     if joined:
         image[:6] = bytes.fromhex("7402 eb00 eb1a")
+    if services:
+        image[:16] = bytes.fromhex("7402 eb00 b80030 cd21 b80030 cd21 eb10")
     image[0x10:0x14] = bytes.fromhex("e86d00c3")
     prefix = bytes.fromhex("e81d00 e81a00 ebe8" if second_call else "e81d00 ebeb")
     image[0x20:0x20 + len(prefix)] = prefix
@@ -110,6 +112,10 @@ def _prefix_world(
         ),
         fs=0, gs=0,
     )
+    if services:
+        from tests.ir.test_x86_16_declared_interrupt_boundary import _environment
+
+        environment = replace(_environment(), psp_segment=0xF0, allocation=bytes(0x300))
     boot = program_from_mz_bytes(
         _mz(bytes(image)),
         environment,
@@ -1012,3 +1018,73 @@ def test_unindexed_spill_demand_is_only_a_request(monkeypatch, code, scheduled):
     assert returns_owner._has_return_candidate_8616(project, source, boundary, PREFIX_CALL) is scheduled
     if code == "8f060002 f4":
         assert returns_owner.boot_return_record_8616(project, source, body, boundary, PREFIX_CALL, ()) is None
+
+
+@pytest.mark.parametrize(("mutation", "chained"), [
+    (None, True), (None, False), ("receipts", True), ("stores", True),
+    ("input", True), ("bytes", True), ("ledger", True), ("frame", True),
+])
+def test_joined_service_prefix(monkeypatch, mutation, chained):
+    """Record two declared version requests in native order before a mandatory CALL."""
+    from inertia.ir import real16_invocation_domain as census
+    from inertia.ir.native_import_surface_cache import native_import_request_8616
+    from inertia.ir.real16_boot_entry_link import RawBootEntrySurface8616
+    from inertia.ir.segment_call_preservation import segment_call_dependency_traversal_scope_8616
+    from tests.ir.test_real16_prefix_capture_core import _install_high_capture_advice
+    from tools.dosunit.runtime.real16_declared_invocation8616 import declared_int21_version_service_8616
+
+    project, boundary, body, boot = _prefix_world(joined=True, services=True, second_call=chained)
+    services = tuple(declared_int21_version_service_8616(
+        boot.environment, caller_addr=HEAD, callsite_addr=HEAD + offset,
+    ) for offset in (7, 12))
+    _install_high_capture_advice(monkeypatch)
+    source = replace(_install(monkeypatch, project, boundary, boot), declared_services=services)
+    owner.install_real16_invocation_source_8616(project, source)
+    records = owner.collect_entry_domain_call_preservations_8616(
+        project, body, boundary, direct_target_resolver=_resolver(project), selected_callsites=frozenset((PREFIX_CALL,)),
+    )
+    assert len(records) == 1 and records[0].failure is None
+    with native_import_request_8616(), segment_call_dependency_traversal_scope_8616() as traversal:
+        domain = census.prove_real16_raw_boot_invocation_domain_8616(
+            project, RawBootEntrySurface8616(body, boundary), PREFIX_CALL,
+            boot=boot, boot_recompute=_recompute, declared_services=services,
+        )
+        assert domain.complete, domain.failure
+        assert tuple(r.callsite_addr for r in domain.service_consumptions) == (HEAD + 7, HEAD + 12)
+        assert id(domain) in traversal.invocation_prefixes
+        data = traversal.invocation_prefixes[id(domain)]
+        object.__setattr__(data, "simulation_work", 100000)
+        if mutation == "receipts":
+            data.context.service_consumptions.reverse()
+        elif mutation == "frame":
+            original = data.context.service_consumptions[0]
+            data.context.service_consumptions[0] = replace(original, frame_linear=original.frame_linear + 2)
+        elif mutation == "stores":
+            data.context.checked_stores += 1
+        elif mutation == "input":
+            services = (replace(services[0], answer_ax=1), services[1])
+        elif mutation == "bytes":
+            project.loader.memory.store(HEAD + 5, b"\x01")
+        elif mutation == "ledger":
+            data.context.callsite_memory.apply_write(0x1110, 1, b"*")
+        surface = RawBootEntrySurface8616(body, boundary)
+
+        def run():
+            return census.prove_real16_raw_boot_invocation_domain_8616(
+                project, surface, PREFIX_CALL + 3 if chained else CALLSITE,
+                boot=boot, boot_recompute=_recompute, declared_services=services, entry_call_preservations=records,
+            )
+
+        later = run()
+        assert data.context.prefix_consumed is (mutation is None and chained)
+    with native_import_request_8616(), segment_call_dependency_traversal_scope_8616():
+        fresh = run()
+    assert later.failure is fresh.failure
+    if mutation in ("bytes", "input"):
+        assert not later.complete
+    else:
+        assert later.complete and fresh.complete
+        assert later.service_consumptions == fresh.service_consumptions == domain.service_consumptions
+        assert later.callsite_memory == fresh.callsite_memory
+        assert later.callsite_call_state == fresh.callsite_call_state
+        assert later.infeasible_edges == fresh.infeasible_edges
