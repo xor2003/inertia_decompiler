@@ -1835,6 +1835,7 @@ def _native_effect_blocks_8616(
     *,
     selected_blocks: object = None,
     terminal: object = None,
+    sources: list[NativeCensusSourceBinding8616] | None = None,
 ) -> object:
     """Re-derive one artifact's native blocks through the authoritative importer.
 
@@ -1870,7 +1871,7 @@ def _native_effect_blocks_8616(
                 producers=(_census_reimport_8616,
                     ) + tuple(_census_finishing_producers_8616()) + tuple(_native_import_producers_8616()),
                 terminal=terminal,
-                allow_conditional_source=ctx.prefix_capture_requested,
+                allow_conditional_source=ctx.prefix_capture_requested or sources is not None,
                 census_rows=ctx.census_rows,
                 retain_cold_projection=not (
                     terminal is not None and isinstance(ctx, _PathCensusContext8616)
@@ -1890,6 +1891,8 @@ def _native_effect_blocks_8616(
                 return Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED
             _record_native_prefix_selection_8616(ctx, boundary, selected.blocks, selected.prefix_rows)
             _retain_prefix_source_binding_8616(ctx, boundary, selected.source_binding)
+            if sources is not None and selected.source_binding is not None and not selected.prefix_rows:
+                sources.append(selected.source_binding)
             return selected.blocks
     _retain_prefix_source_binding_8616(ctx, boundary, None)
     result = _uncached_native_effect_blocks_8616(ctx, boundary)
@@ -5680,15 +5683,22 @@ def _census_callee_bytes_8616(
             # One census context crosses this function under two branch
             # outcomes: keep the rows both live scopes bind.
             selected_blocks = frozenset(ctx.native_blocks[callee_addr]) | frozenset(selected_blocks)
-    leaf = None if selected_blocks is not None else _universal_leaf_closure_8616(callee)
-    if leaf is not None and not censused:
-        settled = _settled_leaf_callee_census_8616(ctx, leaf)
+    # Cache only bytes after this call's own projection has been authenticated.
+    # Nested dependencies and all simulation still run against the current proof.
+    scoped = (selected_blocks is not None and type(ctx.chain) is RawBootEntrySurface8616
+              and type(artifact) is IRFunctionArtifact
+              and type(callee.coverage.boundary) is ExactFunctionRangeBoundary8616)
+    retain = not censused and (scoped or (selected_blocks is None and _universal_leaf_closure_8616(callee) is not None))
+    if retain:
+        settled = _settled_callee_bytes_8616(ctx, callee, selected_blocks)
         if settled is not None:
-            return _apply_settled_leaf_census_8616(ctx, callee_addr, settled)
+            return _apply_settled_callee_bytes_8616(ctx, callee_addr, settled)
+    sources: list[NativeCensusSourceBinding8616] = []
     native = (
         _native_effect_blocks_8616(ctx, callee.coverage.boundary)
         if selected_blocks is None else
-        _native_effect_blocks_8616(ctx, callee.coverage.boundary, selected_blocks=selected_blocks)
+        _native_effect_blocks_8616(ctx, callee.coverage.boundary, selected_blocks=selected_blocks,
+                                   sources=sources if retain else None)
     )
     if isinstance(native, Real16InvocationFailure8616):
         # Census-level refusal: no row was classified, so the row ledger
@@ -5701,8 +5711,8 @@ def _census_callee_bytes_8616(
     ctx.native_block_boundaries[callee_addr] = callee.coverage.boundary
     if not censused:
         # A caller may already protect part or all of this callee's code.
-        # Keep exactly the leaf's own admitted spans even on such overlap.
-        leaf_spans: set[tuple[int, int]] | None = set() if leaf is not None else None
+        # Keep exactly this callee's admitted spans even on such overlap.
+        leaf_spans: set[tuple[int, int]] | None = set() if retain else None
         for block in sorted(artifact.blocks, key=lambda entry: entry.addr):
             failure = _census_block_bytes_8616(
                 ctx, block, stop_after=None, boundary=callee.coverage.boundary, leaf_spans=leaf_spans,
@@ -5710,14 +5720,15 @@ def _census_callee_bytes_8616(
             if failure is not None:
                 return failure
         ctx.censused_callees.add(callee_addr)
-        if leaf is not None and leaf_spans is not None:
-            _settle_leaf_callee_census_8616(ctx, leaf, native, leaf_spans)
+        if leaf_spans is not None and (not scoped or sources):
+            source = sources[0] if scoped else ctx.prefix_sources.bindings.get(callee_addr)
+            _settle_callee_bytes_8616(ctx, callee, native, leaf_spans, selected_blocks, source)
     return None
 
 
 @dataclasses.dataclass(frozen=True, )
-class _CensusedLeafCallee8616:
-    """One universal leaf's byte census as a census context derived it.
+class _CensusedCalleeBytes8616:
+    """One universal leaf or exact scoped selection's protected bytes.
 
     ``native`` holds the normalized native blocks by address, ``spans`` every
     fetched ``(address, size)`` the census protected and ``encoded`` the machine
@@ -5732,31 +5743,49 @@ class _CensusedLeafCallee8616:
     spans: tuple[tuple[int, int], ...]
     encoded: dict[int, bytes]
     source: NativeCensusSourceBinding8616 | None
+    artifact: IRFunctionArtifact
+    selection: frozenset[int] | None
 
 
 @cython.ccall
-def _settled_leaf_callee_census_8616(
+def _settled_callee_bytes_8616(
     ctx: _PathCensusContext8616, callee: SegmentEffectClosureResult8616,
-) -> _CensusedLeafCallee8616 | None:
-    """Return the byte census a universal leaf settled under this census's authorities.
+    selection: frozenset[int] | None,
+) -> _CensusedCalleeBytes8616 | None:
+    """Require the same byte authority and exact selected native block set.
 
     ``None`` means the bytes are derived: no traversal is ambient, this imported
     surface was not censused in it, the surface is another object or no longer
     current, or this census runs under another root, image or selector.
     """
     from .native_import_surface_cache import native_boundary_source_current_8616
-    from .segment_call_preservation import traversal_censused_leaf_callee_8616
+    from .segment_call_preservation import traversal_censused_callee_8616
 
     boundary = callee.coverage.boundary
-    entry = traversal_censused_leaf_callee_8616(boundary)
+    entry = traversal_censused_callee_8616(boundary)
     if entry is None:
         return None
-    settled = cast(_CensusedLeafCallee8616, entry)
+    settled = cast(_CensusedCalleeBytes8616, entry)
     old = settled.context
     if (settled.boundary is not boundary or type(old) is not _PathCensusContext8616
             or old.image is not ctx.image or not _prefix_root_bound_8616(old, ctx)):
         return None
-    if not native_boundary_source_current_8616(ctx.project, boundary):
+    if selection is not None:
+        ctx.work_units += len(selection)
+    if settled.artifact is not callee.coverage.artifact or settled.selection != selection:
+        return None
+    if selection is not None:
+        from .native_import_surface_cache import native_census_source_current_8616
+
+        source = settled.source
+        if source is None or source.project is not ctx.project or source.boundary is not boundary:
+            return None
+        ctx.work_units += len(boundary.reachable_instruction_addrs) + boundary.size + 1
+        if not native_census_source_current_8616(
+            source, producers=_current_census_producers_8616(), allow_conditional_source=True,
+        ):
+            return None
+    elif not native_boundary_source_current_8616(ctx.project, boundary):
         return None
     return settled
 
@@ -5774,10 +5803,10 @@ def _current_census_producers_8616() -> tuple[object, ...]:
 
 
 @cython.ccall
-def _apply_settled_leaf_census_8616(
-    ctx: _PathCensusContext8616, callee_addr: cython.longlong, settled: _CensusedLeafCallee8616,
+def _apply_settled_callee_bytes_8616(
+    ctx: _PathCensusContext8616, callee_addr: cython.longlong, settled: _CensusedCalleeBytes8616,
 ) -> Real16InvocationFailure8616 | None:
-    """Bind a census context to the bytes a settled leaf census derived.
+    """Bind a census context to the authenticated bytes of this selection.
 
     The context receives its own native block map, the protected spans, the
     machine bytes and the census marker a derivation leaves; only the copy is
@@ -5802,18 +5831,19 @@ def _apply_settled_leaf_census_8616(
 
 
 @cython.ccall
-def _settle_leaf_callee_census_8616(
+def _settle_callee_bytes_8616(
     ctx: _PathCensusContext8616, callee: SegmentEffectClosureResult8616,
     native: object, spans: set[tuple[int, int]],
+    selection: frozenset[int] | None, source: NativeCensusSourceBinding8616 | None,
 ) -> None:
-    """Record one derived byte census with private copies of everything it retains."""
-    from .segment_call_preservation import settle_censused_leaf_callee_8616
+    """Retain private indices over frozen rows, spans and fetched bytes."""
+    from .segment_call_preservation import settle_censused_callee_8616
 
     encoded_bytes = cast(dict, ctx.machine_bytes)
-    settle_censused_leaf_callee_8616(callee.coverage.boundary, _CensusedLeafCallee8616(
+    settle_censused_callee_8616(callee.coverage.boundary, _CensusedCalleeBytes8616(
         callee.coverage.boundary, ctx, dict(cast(dict, native)), tuple(sorted(spans)),
         {address: encoded_bytes[address] for address, _size in iter(spans)},
-        ctx.prefix_sources.bindings.get(callee.coverage.boundary.addr),
+        source, callee.coverage.artifact, selection,
     ))
 
 

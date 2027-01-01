@@ -184,15 +184,15 @@ class SegmentCallDependencyTraversal8616:
     #: callee surface. Only a crossing that applied settles; a refusal is
     #: derived again. The map dies with the traversal.
     feasibility_crossings: dict[tuple[int, int, int], object] = field(default_factory=dict)
-    #: Byte censuses of universal leaf callees settled inside this synchronous
+    #: Byte censuses of universal leaves and scoped callees settled inside this synchronous
     #: traversal, keyed by ``id()`` of the callee's imported boundary. The entry
-    #: (``_CensusedLeafCallee8616`` in the invocation-domain owner) retains that
+    #: (``_CensusedCalleeBytes8616`` in the invocation-domain owner) retains that
     #: boundary, the census context it ran under and the bytes it derived, so no
     #: identifier is recycled while the traversal lives. The invocation-domain
     #: owner refuses a settled entry under another root, image or selector or a
     #: surface no longer current; a census that failed derives again. The map
     #: dies with the traversal.
-    censused_leaf_callees: dict[int, object] = field(default_factory=dict)
+    censused_callees: dict[int, object] = field(default_factory=dict)
     #: Data-only typed refusals retained so a later stop of the same root does
     #: not re-derive an identical refusal. ``unsimulable_callees`` keeps, per
     #: ``id()`` of a callee artifact, the ``(artifact, block, instruction)`` of
@@ -402,28 +402,28 @@ def settle_feasibility_crossing_8616(
 
 
 @cython.ccall
-def traversal_censused_leaf_callee_8616(boundary: object) -> object | None:
+def traversal_censused_callee_8616(boundary: object) -> object | None:
     """Return the byte census the ambient traversal settled for one imported boundary.
 
-    ``None`` means no traversal is ambient, or a universal leaf with this
+    ``None`` means no traversal is ambient, or a callee with this
     imported boundary was not censused in it: the caller derives its bytes.
     """
     traversal = _AMBIENT_DEPENDENCY_TRAVERSAL_8616.get()
     if traversal is None:
         return None
-    return traversal.censused_leaf_callees.get(id(boundary))
+    return traversal.censused_callees.get(id(boundary))
 
 
 @cython.ccall
-def settle_censused_leaf_callee_8616(boundary: object, settled: object) -> None:
-    """Record one derived byte census of a universal leaf for the ambient traversal.
+def settle_censused_callee_8616(boundary: object, settled: object) -> None:
+    """Record one derived callee byte census for the ambient traversal.
 
     ``settled`` must retain ``boundary`` so the key's identifier cannot be
     recycled while the traversal lives.
     """
     traversal = _AMBIENT_DEPENDENCY_TRAVERSAL_8616.get()
     if traversal is not None:
-        traversal.censused_leaf_callees[id(boundary)] = settled
+        traversal.censused_callees[id(boundary)] = settled
 
 
 @cython.ccall

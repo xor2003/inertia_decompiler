@@ -326,3 +326,53 @@ def test_normalized_classifier_rejects_changed_authority(
         ctx.project.loader.memory.store(jump.addr, b"\x90\x90")
     ctx.censused_callees.clear()
     assert owner._census_callee_bytes_8616(ctx, proof) is not None
+
+
+def test_scoped_callee_bytes_require_exact_selection_and_root(tmp_path: Path, monkeypatch) -> None:
+    """A repeated raw census may copy a protected map, never another path's verdict."""
+    from types import SimpleNamespace
+
+    from inertia.ir.native_import_surface_cache import native_import_request_8616
+    from inertia.ir.segment_call_preservation import segment_call_dependency_traversal_scope_8616
+
+    ctx, proof = world(tmp_path, SHARED)
+    coverage = proof.callee.coverage
+    artifact = coverage.artifact
+    head = artifact.function_addr
+    surface = owner.RawBootEntrySurface8616(artifact, coverage.boundary)
+    scope = object()
+
+    def collect(unreachable=frozenset(), boot=ctx.boot):
+        projection = SimpleNamespace(source_artifact=artifact, unreachable_block_addrs=unreachable)
+        view = SimpleNamespace(cfg_projection_for=lambda request: projection if request is scope else None)
+        scoped = replace(proof.callee, coverage=replace(coverage, scoped_view=view),
+                         state=replace(proof.callee.state, invocation_scope=scope))
+        current = replace(ctx, chain=surface, boot=boot, censused_callees=set(), manifest=set(),
+                          machine_bytes={}, native_blocks={}, native_block_boundaries={}, census_rows={},
+                          work_units=0, fetched_span_admissions=0)
+        assert owner._census_callee_bytes_8616(current, CalleeProof(scoped)) is None
+        return current
+
+    with native_import_request_8616(), segment_call_dependency_traversal_scope_8616():
+        first = collect()
+        other = collect(boot=replace(ctx.boot))
+        second = collect()
+        third = collect()
+        assert first.native_blocks[head][head] is not other.native_blocks[head][head]
+        assert second.native_blocks[head] is not third.native_blocks[head]
+        assert third.machine_bytes == first.machine_bytes
+        assert third.manifest == first.manifest
+        assert third.native_blocks[head][head] is second.native_blocks[head][head]
+        second.native_blocks[head].clear()
+        assert collect().native_blocks[head] == third.native_blocks[head]
+        removed = next(block.addr for block in artifact.blocks if block.addr != head)
+        subset = collect(frozenset({removed}))
+        assert removed not in subset.native_blocks[head]
+        assert removed in collect().native_blocks[head]
+        from inertia.ir import native_import_surface_cache as cache
+
+        with monkeypatch.context() as guard:
+            guard.setattr(cache, "native_census_source_current_8616", lambda *args, **kwargs: False)
+            cold = collect()
+            fresh = collect()
+            assert fresh.native_blocks[head][head] is not cold.native_blocks[head][head]
