@@ -113,7 +113,7 @@ per-request selection, retention and consumer copies for sibling
 prefixes before choosing an optimization. Preserve independent native
 binding and all work limits.
 
- to 21:38:26 CET, 11m06s wall including build and replay waits.
+21:27:20 to 21:38:26 CET, 11m06s wall including build and replay waits.
 
 ### GP196 Prove GP149 managed intake at 0x12b3, 1 January 2027
 
