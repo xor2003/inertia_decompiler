@@ -8,6 +8,14 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP191 (e55b661cd). Conditional DENSW 255/255, dispatch 16/16 and
+all mutations detected. Strict still fails. GP190 output variation
+reproduced by disabling three simplifiers, original cause unknown.
+Use INERTIA_DEBUG_PASS_TIMES for per-worker .decisions.jsonl on
+recurrence. Evidence .cache/agent-tool-output/cov-1224/gp191/normal/.
+Resume GP149 0x12b3 at the 0x129a shared work limit. Compare GP188
+with the GP190 0x129f control before any further full cell run.
+
 GP190 (60da224a6). Register-only branch deferral saves another 995
 shared units on the isolated 0x129f control. 337 native passed. GP149
 expired before 0x12b3 twice. Conditional DOS passed on retry, strict

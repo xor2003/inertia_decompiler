@@ -89,6 +89,45 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP191 Trace guarded pass decisions, 1 January 2027
+
+e55b661cd. Enable INERTIA_DEBUG_PASS_TIMES to collect a sibling
+<worker-timing-path>.decisions.jsonl. Each returning guarded invocation
+records its last gate, preflight action, timeout, restore, continuation
+and accepted mutation delta as a boolean. Filtering before dispatch
+produces no row. No semantic rules or fact counts changed.
+
+Evidence under .cache/agent-tool-output/cov-1224/gp191/. Reuse worker
+(one argv element per line, from the repository root) with the debug
+variable set to an absolute timing path. GP190 partial and complete
+0x1f60 receipts agree on validation. Explicitly disabling the three
+structured simplification passes reproduced the one-line difference
+(skip.diff). This does not establish what happened under load. The
+installed conditional worker exited 5 with 97 decisions in normal/
+(3 accepted, 94 returned at validation, no restores or timeouts).
+Only the first of those three simplifiers accepted a change. The final
+body matched the earlier instrumented run byte for byte.
+
+pytest -q tests/postprocess/{test_postprocess_pass_run_dispatch,test_x86_16_postprocess_pass_transaction,test_x86_16_postprocess_runtime_config}.py
+failed on the missing decision file before the repair. 25 passed on
+source (9.69s), native (8.09s) and installed (10.77s). Scoped lint-iteration
+exited 2 and ty reported 732 diagnostics. Normalized findings unchanged
+from baseline. No broad gate claim.
+
+Run python -m tools.compiler_toolchain.compiler_coverage_suite with
+--manifest examples/compiler_coverage/second24.json --case dense_switch@msc51-small
+and --out-dir .cache/gp191vf-dos/dense_switch-msc51-small for strict,
+or substitute gp191v-dos and add --real16-declared-input
+.cache/agent-tool-output/cov-1224/gp137/final/declared-densw.json.
+Both exited 1. Conditional full_program 255/255 in 241.07s, both
+bodies identical to GP190q, three scalar dispatch calls as in DENSW.C.
+Dispatch matched 16/16 in 8.26s (check1/comparison.json). controls/run.py
+detected return 254, store 2 and branch 1 as behavior_failed.
+Strict decompile_failed in 93.52s with call_preservation_unproved
+and terminal_jump_selector_window_unproved. No new accepted cell.
+
+19:06:30 to 19:35:52 CET, 29m22s wall including build and replay waits.
+
 ### GP190 Defer one intermediate service-loop transfer, 1 January 2027
 
 60da224a6. GP189 trace2.log contains repeated 54-row register-only

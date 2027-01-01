@@ -13329,3 +13329,14 @@ function times were 90.7, 60.8 and 36.1 seconds respectively. Load is a
 correlation only. Compare typed transformation decisions under identical
 inputs to establish the owner. Do not repair rendered text. Strict DOS
 still reports call_preservation_unproved and terminal_jump_selector_window_unproved.
+
+### GP191 DENSW postprocess variation remains unexplained
+
+The 0x1f60 conditional worker accepted the first stack-lowering
+simplifier and returned at validation on the other two. The GP190
+partial results predate these receipts. A diagnostic bypass recreated
+the difference but cannot establish an original skip, rollback or
+timeout. On recurrence retain the worker timing file and its sibling
+.decisions.jsonl for both runs. Compare the first diverging decision
+and its input before changing postprocess. Strict GP191vf still
+refuses call preservation and the terminal selector window.
