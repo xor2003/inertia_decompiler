@@ -13243,3 +13243,12 @@ were bound. Shared work was unchanged from prefix to finish. Investigate
 earlier nested descent and return validation before attributing any
 failure to the final CALL. Require the unchanged single-ledger GP149
 probe and strict DENSW. See plan GP180 and gp180/master.json.
+
+### GP181 Native return closure and partial 0x12b3 census
+
+An intermediate leaf optimization missed a live RET change during
+projection. The charged current-byte check now refuses that mutation.
+Installed GP149 expired within 0x12b3 at 125449/128000 shared units.
+The worker has still not proved the crossing or exhausted work.
+Keep the added byte check and the strict acceptance gate. See plan
+GP181 and gp181/installededge.json.

@@ -89,6 +89,45 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP181 Consume one sealed native return projection per leaf check, 1 January 2027
+
+GP179 stacks showed both the coverage and exit-selection routes
+through ScopedNativeReturnView8616.cfg_projection_for. A live selector
+fixture and guarded alternatives reproduced two visits per leaf
+closure. Reuse only within the check and only without nested call
+preservations. Coverage captures the pre-callback surface, completes
+native producers, authenticates the projection, checks reachable
+edges and seals against detached facts. The first version accepted a
+RET byte revoked during projection. Recheck every decoded block's
+current bytes with the existing charged native census before sealing.
+The same negative test now refuses both during and after mutation.
+
+55d92366d. Five targeted source and installed checks passed. Native
+selection 186 passed. Scoped lint passed, ty had the same 44 diagnostics
+after line normalization. No full gates. The 0x1634 target at 0x129f
+returned return_proved before and after (26.41 and 13.36 s, single
+observations, no speed ratio inferred). Work grew 67108 to 67426.
+For 0x14a6 at 0x12a2 return_proved in 40.47 s with 112763 shared
+units used. The first GP149 run expired with 15237 remaining.
+
+On installed master the GP149 run did enter 0x12b3. The deadline
+expired at index 13, 12686 local units in 10.23 s and 125449/128000
+shared, with all five fact counters zero at this unfinished stage.
+Neither run exhausted work. The extra live-byte checks charged 388
+units through 0x1630 and its subsequent settlement. There is no
+evidence yet that 15237 suffices for the pending crossing.
+
+DENSW msc51-small conditional full_program passed 255/255 with both
+generated files identical to GP179 and three scalar calls. All 16
+dispatch inputs agreed. RET 254, STORE 2 and BRANCH 1 gave
+behavior_failed. Strict decompile_failed with call_preservation_unproved
+and terminal_jump_selector_window_unproved. Both suite exits 1.
+No new credit. See .cache/agent-tool-output/cov-1224/gp181/ including
+red2, during, final, native, installed, first.json, after.json,
+second.json, edge.json, installededge.json and .cache/gp181{,f}-dos/.
+
+15:38:05 to 15:55:51 CET, 17m46s wall including build and replay waits.
+
 ### GP180 Observe the cost before a startup CALL, 1 January 2027
 
 e644fca44. Run the GP149 input with 0x11a0 --boot-call 0x12b3

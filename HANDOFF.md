@@ -8,6 +8,19 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP181 (55d92366d). Native return leaves now consume the sealed
+projection once. Do not drop the post-projection byte check. The
+mutation control reproduced stale success without it. 186 native
+and five installed tests passed. GP149 on master reached 0x12b3
+and expired after 12686 local units at 125449 shared (index 13).
+The 0x12a2 proof now spends 112763, leaving 15237. Next isolate
+the cost of the repeated nested caller replay. Focus on the earlier
+0x12d8 target and 0x138f, 0x1398, 0x139b sibling proofs which
+share one native graph. Check the active native import request
+before considering reuse. Preserve mutation controls, the full
+ledger and GP149 limits. Evidence in .cache/agent-tool-output/cov-1224/gp181/
+and .cache/gp181{,f}-dos/. Strict DENSW remains unproved.
+
 GP180 (e644fca44). On GP149 DENSW use 0x11a0 --boot-call 0x12b3
 --boot-return --boot-with-prefix. Inspect boot_call.return.work_checkpoints.
 Two runs expired during prefix preparation with 112375 of 128000
