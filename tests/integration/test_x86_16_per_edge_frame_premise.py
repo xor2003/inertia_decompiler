@@ -351,14 +351,9 @@ def test_second_edge_binds_second_row_not_first(
 def test_collect_route_reports_pending_not_unresolved(
     world: _MultiCallerWorld,
 ) -> None:
-    """The actual callsite-driven route resolves the shared callee.
+    """Keep the selector refusal and verify that its retained edge resolves the pending callee."""
+    from inertia.semantics.direct_near_call_target_binding import DirectNearCallTargetBindingFailure8616
 
-    Signature-stable against the baseline: before the transport, this
-    exact route refused ``CALLEE_UNRESOLVED`` because the head-unique
-    selection could not pick a row. With the edge transported, the
-    conditional callee resolves and the record carries the typed
-    conditional refusal instead.
-    """
     records = edcp.collect_entry_domain_call_preservations_8616(
         world.project,
         world.artifact_a,
@@ -369,9 +364,15 @@ def test_collect_route_reports_pending_not_unresolved(
     record = records[0]
     assert record.callsite_addr == _MZ_CALLER_A_CALLSITE
     assert type(record.entry) is DecodedDirectCallsite8616
-    assert record.failure is (
-        edcp.EntryDomainCallPreservationFailure8616.CALLEE_INCOMPLETE
-    )
+    assert record.failure is edcp.EntryDomainCallPreservationFailure8616.SELECTOR_WINDOW_UNPROVED
+    assert record.binding is not None
+    assert record.binding.failure is DirectNearCallTargetBindingFailure8616.SELECTOR_WINDOW_UNPROVED
+    assert record.callee is None
+    resolved = _pending_pair(world, record.entry)
+    assert resolved is not None
+    artifact, boundary = resolved
+    assert _premise_of(boundary).callsite is world.row_a
+    _assert_unregistered(artifact, world.project)
 
 
 def test_scoped_consumption_binds_selected_edge(
