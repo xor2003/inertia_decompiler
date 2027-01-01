@@ -546,3 +546,25 @@ def test_complete_cold_selection_detaches_borrowed_inventory(native_world, monke
         assert result and result.work_units > 2 * len(selected)
         for block in original:
             assert result.blocks[block.addr] is not block
+
+
+@pytest.mark.parametrize("borrowed", [False, True])
+def test_one_shot_terminal_clone_avoids_second_graph_copy(native_world, monkeypatch, borrowed):
+    """Transfer a private subset only once, keeping a borrowed graph and later wider reads isolated."""
+    project, boundary = native_world
+    head = boundary.addr
+    with cache.native_import_request_8616():
+        original = vex._census_raw_native_blocks_8616(project, boundary)
+        assert original
+        if borrowed:
+            monkeypatch.setattr(vex, "_fetch_terminal_census_rows_8616", lambda *_: (original, False))
+        memo = {}
+        prefix = _select(project, boundary, frozenset({head}), (head, head),
+                         retain_cold_projection=False, census_rows=memo)
+        assert prefix and prefix.prefix_rows == ((head, head),) and not memo
+        assert (prefix.work_units > len(original) + 1) is borrowed
+        object.__setattr__(prefix.blocks[head].instrs[0], "addr", -1)
+        assert next(b for b in original if b.addr == head).instrs[0].addr == head
+        wider = _select(project, boundary, census_rows=memo)
+        assert wider and wider.blocks[head].instrs[0].addr == head
+        assert len(wider.blocks[head].instrs) > len(prefix.blocks[head].instrs)

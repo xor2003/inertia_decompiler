@@ -301,11 +301,10 @@ def _publish_census_rows_8616(
     selected, narrowed_prefixes = _select_census_rows_8616(projection.blocks, selected_blocks, terminal)
     inherited_prefixes = tuple(row for row in iter(projection.prefix_rows) if row[0] in selected)
     prefix_rows = inherited_prefixes + tuple(row for row in iter(narrowed_prefixes) if row not in inherited_prefixes)
-    if (owned_inventory and terminal is None and not prefix_rows
-            and type(selected_blocks) is frozenset and selected_blocks == cast(dict[int, IRBlock], projection.blocks).keys()):
-        # Indexing was charged by the fetch. Charge the selection and
-        # transfer the whole graph without retaining a sibling or a memo.
-        return selected, (), len(selected)
+    if owned_inventory:
+        # This canonical warm clone has no retained sibling or memo. The
+        # cutoff only slices its own rows, so even a subset can move once.
+        return selected, prefix_rows, len(selected)
     detached, copy_work = _detach_census_selection_8616(
         projection, selected,
         census_rows if terminal is None and not prefix_rows else None,
@@ -374,7 +373,7 @@ def _request_native_census_blocks_8616(
     path state, manifest, or store verdict. All returned rows are detached;
     deliberate mutation of a returned frozen node cannot poison later reuse.
 
-    A one-shot whole inventory can consume the canonical warm clone
+    A one-shot selection (including a terminal prefix) can consume the canonical warm clone
     directly after source reauthentication. No projection retains those
     rows. Other callee and growing terminal clones become the private
     inventory. Other growth under a freshly checked source key reuses the
@@ -421,7 +420,7 @@ def _request_native_census_blocks_8616(
     if (projection is None or operator.ne(projection.key, before[0])
             or not _projection_covers_8616(projection, selected_blocks, terminal)):
         rows, detached_hit = _fetch_inventory_8616(
-            project, boundary, fetch, census_rows is not None and (terminal is None or projection is not None),
+            project, boundary, fetch, census_rows is not None and (terminal is None or projection is not None or not retain_cold_projection),
         )
         if rows is None or direct_evidence_deadline_expired_8616(project):
             return None
