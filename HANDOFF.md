@@ -8,6 +8,16 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP200 (291226999). Use the exact GP200 command in the plan to
+isolate 0x11c8 with --boot-child-prefix. The GP199 whole return and
+the isolated prefix have different first failures. gp200/child.json
+shows row 20 at 0x11b3 store_address_unproven. Check the fetched
+bytes in ctx.machine_bytes and the SS:BP-4 effective address at
+the loop increment. Inspect the meet after the target CALL before
+assuming BP was lost. Add a small synthetic loop test to isolate
+this without 40s of startup. Keep GP199 and both DOS gates.
+Check census_deadline_expired before interpreting a short ledger.
+
 GP199 (1c198542f). Guarded indirect return at 0x11a6 now consumed.
 Run tools.dev.repro_entry_projection with GP141f DENSW.EXE, receipt,
 0x11a0 --boot-call 0x12b3 --boot-return --boot-with-prefix. In

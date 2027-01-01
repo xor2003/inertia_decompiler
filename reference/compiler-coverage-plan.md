@@ -89,6 +89,43 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP200 Isolate a nested CALL prefix, 1 January 2027
+
+291226999. Evidence .cache/agent-tool-output/cov-1224/gp200/. GP199
+trace.log shows the conditional fallback constructing a scoped jump
+view for 0x11a0 (surf.log, 0x11e3). It collects all call records
+and re-enters the registered boot surface for a selector premise.
+Stop before that fallback with this diagnostic command.
+
+```sh
+case_dir=.cache/gp141f-dos/dense_switch-msc51-small/case-000
+log_dir=$(mktemp -d .cache/agent-tool-output/child-prefix.XXXXXX)
+rc=0
+PYTHONPATH=$PWD PYTHON_JIT=1 PYTHONHASHSEED=0 nice -n 10 timeout 115 ./.venv/bin/python -BP \
+  -m tools.dev.repro_entry_projection "$case_dir/DENSW.EXE" "$case_dir"/*.kvikdos-launch.json \
+  0x11a0 --boot-call 0x12b3 --boot-with-prefix --boot-child 0x11c8 --boot-child-prefix \
+  >"$log_dir/result.json" 2>"$log_dir/stderr.log" || rc=$?
+printf '%s\n' "$rc" >"$log_dir/exit-status"
+```
+
+This mode authenticates the dominating siblings in order, stops at
+the requested CALL and distinguishes child_prefix_proved from a
+child return. The previous child-only probe remains unchanged.
+Two new mode tests red before implementation. Scoped lint and ty
+passed. All 45 projection tests passed in 9.07s. No decompiler or
+gate change. GP199 DOS outcomes still apply. Native worktree probe
+exit 1 in 40.15s before the JSON mode flag was added. Row 20 refuses
+store_address_unproven at 0x11b3 on the path to 0x11c8, counts
+752/752/752/751/1, 112153 shared with no deadline expiry.
+
+Installed master confirmed child_prefix_only but the worker deadline
+expired in both runs. installed.json exit 1 in 51.68s after the
+parent. repeat.json exit 1 in 51.09s on CPUs 2,3,6,7 during the
+parent. Neither proves the final store result on installed master.
+Keep the original limits and use a short synthetic regression.
+
+22:08:09 to 22:18:40 CET, 10m31s wall including build and replay waits.
+
 ### GP199 Guard nested register returns on the launch path, 1 January 2027
 
 1c198542f. Evidence .cache/agent-tool-output/cov-1224/gp199/. GP198

@@ -13415,3 +13415,12 @@ Identify which prefix evidence reaches the branch-local callee
 before attempting reuse. Keep the unknown-memory, underflow, high
 limit, incorrect register and live mutation controls. Closure needs
 the enclosing return and separate strict and conditional checks.
+
+### GP200 Loop store on the prefix to the branch-local call
+
+The child-prefix probe reaches 0x11b3 in the 0x11a0 caller and
+refuses store_address_unproven. Distinguish absent fetched bytes
+from an unresolved address in the raw IR census. The separate
+whole return first refuses the call at 0x11c8. The fallback
+recollects boot evidence during the scoped jump proof. Preserve
+both reproducers and never infer a child return from a prefix.
