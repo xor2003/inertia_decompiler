@@ -50,7 +50,7 @@ class ServiceLoop8616:
         bits = edge._KbPathState8616(edge._kb_seed_state_8616(exact.registers, exact.direction), exact.memory.copy())
         address = self.header
         states: dict[int, domain._PathState8616] = {}
-        pending: IRBlock | None = None
+        pending: tuple[IRBlock, ...] = ()
         while address in self.members:
             ctx.work_units += 1
             failure = domain._census_resource_failure_8616(ctx)
@@ -101,25 +101,31 @@ class ServiceLoop8616:
 
     def _advance_branch(
         self, ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
-        bits: edge._KbPathState8616, observed: tuple[int] | None, pending: IRBlock | None,
-    ) -> tuple[edge._KbPathState8616, Sequence[int], IRBlock | None]:
-        """Defer at most one register-only transfer until another branch needs its bits.
+        bits: edge._KbPathState8616, observed: tuple[int] | None, pending: tuple[IRBlock, ...],
+    ) -> tuple[edge._KbPathState8616, Sequence[int], tuple[IRBlock, ...]]:
+        """Delay bit replay of a proven branch and one straight-line successor.
 
-        A proven exit or reset consumes no bit state. Otherwise replay the
-        predecessor before using its state and require the same edge. The
-        scalar walk still checks every row and performs every memory effect.
+        Scalar execution still performs every access. A reset or exit needs
+        no predecessor bits. Otherwise replay both transfers in order and
+        verify each edge before consuming their resulting state.
         """
         if observed is not None and (observed[0] == self.service_block or observed[0] not in self.members):
-            return bits, observed, None
-        if pending is not None:
-            bits, prior = _branch_successors(ctx, artifact, pending, bits, None)
-            if prior != [block.addr] or domain._census_resource_failure_8616(ctx) is not None:
-                return bits, (), None
+            return bits, observed, ()
+        if (len(pending) == 1 and len(block.successor_addrs) == 1
+                and block.instrs and block.instrs[-1].op != "CJMP"):
+            # The service-body scan excludes internal branches and calls.
+            ctx.work_units += 1
+            return bits, block.successor_addrs, (*pending, block)
+        for index, predecessor in enumerate(pending):
+            target = pending[index + 1] if index + 1 < len(pending) else block
+            bits, prior = _branch_successors(ctx, artifact, predecessor, bits, None)
+            if prior != [target.addr] or domain._census_resource_failure_8616(ctx) is not None:
+                return bits, (), ()
         if observed is not None and self.pure_branches.get(block.addr) is block:
             ctx.work_units += 1
-            return bits, observed, block
+            return bits, observed, (block,)
         bits, successors = _branch_successors(ctx, artifact, block, bits, None)
-        return bits, successors, None
+        return bits, successors, ()
 
     def _terminal_guard(
         self, block: IRBlock, entry: domain._PathState8616,

@@ -237,8 +237,9 @@ def test_component_reverse_walk_stays_inside_forward_closure() -> None:
     assert ctx.work_units == len(blocks) + 2 * 5 + 3  # inspect 10->20, 30->20 and 20->30
 
 
+@pytest.mark.parametrize("bridge", [False, True])
 @pytest.mark.parametrize("ax", [0, 1, None])
-def test_deferred_branch_requires_the_same_edge_before_propagating_registers(tmp_path, ax):
+def test_deferred_branch_requires_the_same_edge_before_propagating_registers(tmp_path, ax, bridge):
     """Reject a stale or unknown edge before using even a known predecessor write."""
     from inertia.ir import real16_edge_feasibility8616 as edge
     from inertia.ir.real16_service_loop8616 import ServiceLoop8616
@@ -249,13 +250,20 @@ def test_deferred_branch_requires_the_same_edge_before_propagating_registers(tmp
         IRInstr("MOV", IRValue(MemSpace.REG, name="cx", size=2), (_value(1),), size=2, addr=10),
         _branch(11, "ax", 0, 20),
     ), successor_addrs=(20, 30))
-    current = IRBlock(20, (_branch(20, "cx", 1, 30),), successor_addrs=(30, 40))
-    artifact = IRFunctionArtifact(10, (prior, current))
-    loop = ServiceLoop8616(frozenset({10, 20, 30}), 10, 0, 30, 31, (20, 40), pure_branches={10: prior})
+    middle = IRBlock(20, (
+        IRInstr("MOV", IRValue(MemSpace.REG, name="cx", size=2), (_value(2),), size=2, addr=20),
+    ), successor_addrs=(25,))
+    addr = 25 if bridge else 20
+    current = IRBlock(addr, (_branch(addr, "cx", 2 if bridge else 1, 30),), successor_addrs=(30, 40))
+    artifact = IRFunctionArtifact(10, (prior, middle, current) if bridge else (prior, current))
+    loop = ServiceLoop8616(frozenset({10, 20, addr, 30}), 10, 0, 30, 31, (addr, 40), pure_branches={10: prior})
     seed = {} if ax is None else {"ax": ax}
     bits = edge._KbPathState8616(edge._kb_seed_state_8616(seed), PathMemory8616())
-    _, selected, pending = loop._advance_branch(ctx, artifact, prior, bits, (20,), None)
-    assert selected == (20,) and pending is prior
+    _, selected, pending = loop._advance_branch(ctx, artifact, prior, bits, (20,), ())
+    assert selected == (20,) and pending == (prior,)
+    if bridge:
+        _, selected, pending = loop._advance_branch(ctx, artifact, middle, bits, None, pending)
+        assert tuple(selected) == (25,) and pending == (prior, middle)
     _, successors, pending = loop._advance_branch(ctx, artifact, current, bits, None, pending)
-    assert pending is None
+    assert not pending
     assert tuple(successors) == ((30,) if ax == 0 else ())

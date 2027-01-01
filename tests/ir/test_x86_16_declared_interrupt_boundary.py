@@ -982,4 +982,4 @@ def test_service_loop_device_flag_controls_indexed_writes() -> None:
     known = dict(result.callsite_memory.known)
     first = native.PSP_SEGMENT * 16 + 0xC2
     assert [known[first + i] & 0x40 for i in range(5)] == [0x40, 0, 0, 0, 0]
-    assert observations[-1].local_work_units <= 3000
+    assert observations[-1].local_work_units <= 2920
