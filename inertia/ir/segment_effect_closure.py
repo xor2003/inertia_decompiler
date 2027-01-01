@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 import cython
 
 from .core import IRBlock, IRFunctionArtifact, SegmentOrigin
-from .ir_boundary_cfg import IRBoundaryCoverageResult8616
+from .ir_boundary_cfg import IRBoundaryCoverageResult8616, seals_scoped_projection_8616
 from .segment_state import SegmentStateArtifact
 from .segment_state_transfer import SEGMENT_REGISTERS
 
@@ -121,14 +121,12 @@ def _closure_evidence_8616(
     if state.entry_context is not None:
         # A theorem for one incoming CALL is not a universal callee summary.
         return SegmentEffectClosureFailure8616.CONTEXTUAL_ENTRY, (), ()
-    from .scoped_indirect_target_view import ScopedIndirectTargetView8616
-
-    reuse_projection = type(state.scoped_view) is ScopedIndirectTargetView8616 and not state.call_preservations
+    reuse_projection = not state.call_preservations and seals_scoped_projection_8616(state.scoped_view)
     if any(not proof.complete_for(state.invocation_scope) or proof.caller.artifact is not artifact for proof in iter(state.call_preservations)):
         return SegmentEffectClosureFailure8616.CALL_EVIDENCE_STALE, (), ()
     if not _state_census_complete_8616(artifact, state):
         return SegmentEffectClosureFailure8616.STATE_CENSUS_INCOMPLETE, (), ()
-    # Only indirect coverage seals its projection after native callbacks.
+    # These two views seal their projections after native callbacks.
     # Nested call proofs can still invalidate it before exit selection.
     candidates = _return_candidates_8616(coverage, state, projection if reuse_projection else None)
     if candidates is None:

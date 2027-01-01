@@ -92,7 +92,7 @@ def test_backward_return_cone_does_not_hide_reachable_or_unknown_service(known_a
     (0, 1, True, False), (12, 1, True, False), (0, 0, False, False), (12, 0, False, False),
     (9, 1, True, True),
 ])
-def test_native_return_with_conditional_selector_jump(argument, accepted, padding, live_jump):
+def test_native_return_with_conditional_selector_jump(argument, accepted, padding, live_jump, monkeypatch):
     """Live pending jumps need an exact selector proof; unreachable markers remain raw."""
     from inertia.ir.ir_boundary_cfg import consume_scoped_ir_boundary_projection_8616
     from inertia.ir.real16_invocation_domain import prove_real16_chained_invocation_domain_8616
@@ -179,6 +179,7 @@ def test_native_return_with_conditional_selector_jump(argument, accepted, paddin
             assert entry._return_call_evidence_8616(
                 project, caller, parent_boundary, other, terminal, entry._CalleeResolution8616(resolver),
             ) is None
+            _check_leaf_return_projection(project, terminal, closure, monkeypatch)
 
 
 @pytest.mark.parametrize("repeat", (False, True))
@@ -504,3 +505,30 @@ def test_branch_local_boot_proof_only_when_needed(monkeypatch, argument, leaf, p
         result = boots.prove_nested_boot_return_8616(project, link, resolver)
         assert (result is not None) is proved
         assert (0x1050 in attempts) == bool(argument)
+
+
+def _check_leaf_return_projection(project, scope, closure, monkeypatch):
+    """Share only within the sealed leaf check and reject a changed native RET."""
+    from inertia.ir.scoped_return_reachability import ScopedNativeReturnView8616
+    from inertia.ir.segment_call_preservation import segment_call_dependency_traversal_scope_8616
+
+    view = closure.state.scoped_view
+    assert type(view) is ScopedNativeReturnView8616
+    assert not closure.state.call_preservations
+    visits = []
+    original = type(view).cfg_projection_for
+
+    def observe(self, *args, **kwargs):
+        visits.append(self)
+        projection = original(self, *args, **kwargs)
+        if len(visits) == 3:
+            project.loader.memory.store(scope.callsite_addr, b"\x90")
+        return projection
+
+    monkeypatch.setattr(type(view), "cfg_projection_for", observe)
+    with segment_call_dependency_traversal_scope_8616():
+        for expected in (1, 2):
+            assert closure.complete_for(scope)
+            assert len(visits) == expected
+        assert not closure.complete_for(scope)
+        assert not closure.complete_for(scope)

@@ -764,6 +764,30 @@ def _scoped_evidence_failure_8616(
     return failure
 
 
+def seals_scoped_projection_8616(view: object) -> bool:
+    """Identify exact views checked against detached native facts after projection."""
+    from .scoped_indirect_target_view import ScopedIndirectTargetView8616
+    from .scoped_return_reachability import ScopedNativeReturnView8616
+
+    return type(view) in (ScopedIndirectTargetView8616, ScopedNativeReturnView8616)
+
+
+def _live_projection_census_8616(
+    view: object, boundary: ExactFunctionRangeBoundary8616,
+    artifact: IRFunctionArtifact, projection: ScopedFunctionCFGProjection8616,
+) -> IRBoundaryCoverageFailure8616 | None:
+    """Check reachable edges and bind return bytes after invocation callbacks."""
+    from .scoped_return_reachability import ScopedNativeReturnView8616
+
+    if type(view) is not ScopedNativeReturnView8616:
+        return _scoped_projection_census_failure_8616(boundary, artifact, projection, frozenset())
+    dead_edges = frozenset(view.invocation_scope.infeasible_edges)
+    failure = _scoped_projection_census_failure_8616(boundary, artifact, projection, dead_edges)
+    if failure is not None:
+        return failure
+    return _universal_native_census_failure_8616(boundary)
+
+
 def _scoped_evidence_projection_8616(
     project: object,
     boundary: ExactFunctionRangeBoundary8616,
@@ -800,7 +824,6 @@ def _scoped_evidence_projection_8616(
         ScopedFunctionCFGProjection8616,
         ScopedFunctionIRView8616,
     )
-    from .scoped_indirect_target_view import ScopedIndirectTargetView8616
 
     view = _typed_scoped_view_8616(scoped_view)
     if view is None or view.failure is not None:
@@ -823,13 +846,12 @@ def _scoped_evidence_projection_8616(
         or consuming_scope.project is not project
     ):
         return IRBoundaryCoverageFailure8616.SCOPED_SCOPE_UNBOUND, None
-    # Indirect discovery depends on data outside the raw code graph. Finish
-    # native producer callbacks before checking the table and invocation.
-    # The indirect projection reimports its own bytes at both ends. Seal
-    # the live graph against the detached native facts after that replay.
+    # Run native producers before checking the live invocation and any
+    # selector evidence. Seal the graph against detached facts afterwards,
+    # so a leaf closure can consume this projection without another replay.
     before = None
     facts = None
-    if type(scoped_view) is ScopedIndirectTargetView8616:
+    if seals_scoped_projection_8616(scoped_view):
         before = _capture_scoped_native_surface_8616(boundary, artifact)
         facts = _prepare_scoped_native_rebind_8616(project, boundary, artifact, before=before)
     projection = (scoped_view.cfg_projection_for(consuming_scope, mode=projection_mode)
@@ -847,13 +869,7 @@ def _scoped_evidence_projection_8616(
     if any(refusals for addr, refusals in builtins.iter(projection.pending.items())
            if addr not in projection.unreachable_block_addrs):
         return IRBoundaryCoverageFailure8616.SCOPED_REFUSAL, None
-    from .scoped_return_reachability import ScopedNativeReturnView8616
-
-    dead_edges = (frozenset(scoped_view.invocation_scope.infeasible_edges)
-                  if type(scoped_view) is ScopedNativeReturnView8616 else frozenset())
-    census_failure = _scoped_projection_census_failure_8616(
-        boundary, artifact, projection, dead_edges
-    )
+    census_failure = _live_projection_census_8616(scoped_view, boundary, artifact, projection)
     if census_failure is not None:
         return census_failure, None
     native_failure = (_scoped_native_rebind_failure_8616(boundary, artifact, facts, before)
