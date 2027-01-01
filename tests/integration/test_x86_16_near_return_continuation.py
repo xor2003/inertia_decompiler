@@ -1137,7 +1137,12 @@ def test_incomplete_view_ledger_cannot_authorize_projection(
         edcp.install_real16_invocation_source_8616(project, None)
 
 
-@pytest.mark.parametrize("middle", ["", "90", "b8abcd", "c7060401ffff", "c6060801ff", "7402eb00"])
+@pytest.mark.parametrize("middle", ["", "90", "b8abcd", "c7060401ffff", "c6060801ff", "7402eb00",
+    "3816d300", "8e06d100 268e062c00 8c06f600", "31c0 99 b90080 31ff f2ae ae 47 47",
+    "893ef400 b9ffff f2ae f7d1 89ca", "ac 3c20 84c0",
+    "ba0200 3816d300 8e06d100 268e062c00 8c06f600 31c0 99 b90080 31ff f2ae ae 47 47"
+    "893ef400 b9ffff f2ae f7d1 89ca bf0100 be8100",
+])
 def test_direct_data_spill_transports_both_return_bytes(middle):
     """A word popped into DS survives pure instructions and disjoint direct stores."""
     code = bytes.fromhex("8f060601" + middle + "ff260601")
@@ -1156,6 +1161,8 @@ def test_direct_data_spill_transports_both_return_bytes(middle):
     "8f060601 c606070100 ff260601", "8f060601 c70605010000 ff260601",
     "8f060601 8907 ff260601", "8f060601 268907 ff260601", "8f060601 8ed8 ff260601",
     "8f060601 7405 c606060100 ff260601", "7404 8f060601 ff260601",
+    "8f060601 3816d300 8e1ed100 ff260601", "8f060601 8e06d100 26c606060100 ff260601",
+    "8f060601 fe060701 ff260601", "8f060601 3107 ff260601", "8f060601 f3aa ff260601",
     "8f060601 50 ff260601", "8f060601 aa ff260601", "8f06ffff ff26ffff",
     "8f060601 67ff2506010000", "678f0506010000 ff260601", "8f060601 2eff260601",
     "8f060601 e80100 ff260601", "8f060601 7407 c606060100 eb00 ff260601",

@@ -1541,15 +1541,25 @@ def _direct_data_offset_8616(
 
 
 def _preserves_data_spill_8616(facts: _InsnFacts8616, offset: int) -> bool:
-    """Preserve only inert rows, GPR moves and provably disjoint DS writes."""
-    if facts.mnemonic == "nop":
+    """Require unchanged DS and exclude implicit and explicit writes to the saved word."""
+    if "ds" in facts.writes:
+        return False
+    parts = facts.mnemonic.split()
+    base = parts[-1] if parts else facts.mnemonic
+    if base in _MEM_READ_MNEMONICS_8616 or base in {"nop", "cwd", "cdq", "cbw", "cwde"}:
+        return True
+    if base in {"add", "adc", "sub", "sbb", "and", "or", "xor", "inc", "dec", "neg", "not", "shl", "shr", "sar"}:
+        # These operations write only their first operand and flags.
+        return bool(facts.operands) and facts.operands[0].type == 1
+    if base == "lea":
         return True
     operands = facts.operands
     if facts.mnemonic != "mov" or len(operands) != 2:
         return False
     dst = operands[0]
     if dst.type == 1:
-        return _normalize_gpr_8616(_reg_name_8616(facts.insn, dst.reg)) in _GPR_INDEX_8616
+        name = _normalize_gpr_8616(_reg_name_8616(facts.insn, dst.reg))
+        return name == "es" or name in _GPR_INDEX_8616
     width = _operand_width_8616(dst)
     if width not in (1, 2, 4):
         return False
