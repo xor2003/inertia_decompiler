@@ -8,6 +8,13 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP162 (1bfbb3588) adds --boot-with-prefix. Use the GP148 command
+with 0x1634 --boot-call 0x129f --boot-return --boot-with-prefix.
+This proves the return with 0x129a first (69534 shared). Without
+the flag the parent is unbound. See gp162/final.json and raw.json.
+Next isolate consumption at 0x12a2 with both preceding records.
+GP149 baseline timed out at 0x16a1. Check /home before more cells.
+
 GP161 (ab78e0ee8) omits unobserved terminal exits. GP148 child_bound
 14761 shared. GP149 source.json reaches 0x12b3 cost limit 20003 at
 index 12. Installed edge.json timed out there, matching the first 12

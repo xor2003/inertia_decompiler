@@ -89,6 +89,43 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP162 Isolate the second startup return with authenticated preceding calls, 1 January 2027
+
+For GP149 at 0x12b3, first isolate 0x129f with its actual 0x129a
+dependency. Use the GP148 shell example with the same strict binary,
+matching launch receipt and limits. Replace the target and options
+after the receipt with the following arguments.
+
+```text
+0x1634 --boot-call 0x129f --boot-return --boot-with-prefix
+```
+
+The optional flag requires a nonempty caller prefix prepared by the
+worker in the same bounded traversal. No site list, register value or
+prior verdict comes from the user. The output records prepared sites,
+ordered censuses and deadline state. The flag applies to --boot-return
+and --boot-child only. It does not prepare child siblings. Unavailable
+initial evidence gives prefix_unbound. Check the deadline and census
+summary before interpreting any refusal.
+
+.cache/agent-tool-output/cov-1224/gp162/final.json exited 0 in
+24.97 s, return_proved, 11 censuses, 69534 shared, no deadline or
+work refusal. At 0x129a the counts were 669/669/669/669/0, at
+0x129f 1927/1927/1927/1927/0 and at 0x16a1 1520/1520/1520/1520/0.
+Omit the flag to reproduce raw.json, exit 1 parent_unbound at 0x129a
+in block 0x1298, 669/669/669/668/1. The difference isolates a missing
+caller record. Neither proof authorizes skipping a later replay.
+
+Replace --boot-return with --boot-child 0x166e to isolate the child
+(child.json, exit 0 child_bound, 60215 shared). Host load precludes
+timing comparisons. Full GP149 baseline.json hit a deadline at
+0x16a1 on this host. 1bfbb3588 changes the diagnostic only. Scoped
+lint and ty clean, all 30 probe tests passed including a nonreturning
+prefix and inherited deadline. The minimal MZ fixture mocks startup
+scheduling eligibility only. Fresh DOS runs on retained GP161 C
+matched 255/255 and 16/16 inputs. RET, STORE and BRANCH failed as
+expected with 254, 2 and 1. No fresh cell or full gates.
+
 ### GP161 Leave unobserved terminal exits unevaluated, 1 January 2027
 
 ab78e0ee8. The preliminary DENSW fixpoint walked 198 rows at 0x12a5

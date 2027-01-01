@@ -13078,3 +13078,8 @@ GP161 through 0x16a1 saves 601 shared units. Installed GP149 hit the
 deadline at index 12 before the local exhaustion in the source run.
 Fresh declared DENSW remains conditional. Rerun the installed probe
 under lower load. Disk space on /home fell below 1 GiB during this run.
+
+GP162 isolates a successful 0x129f return with the preceding caller
+record and the existing traversal budget. This does not certify its
+subsequent use at 0x12a2 or 0x12b3. The loaded managed run expired
+at 0x16a1. Keep the GP161 source work refusal and this timeout separate.
