@@ -13490,3 +13490,13 @@ fails native_near_call_entry_boundary_witness_unavailable. This is
 a separate diagnostic experiment, not a deeper worker result. The
 native entry interval includes selectors other than 0x110. Require
 fresh invocation-specific control evidence before accepting the table.
+
+### GP209 Repeated raw parent request during caller publication
+
+Managed intake of 0x11a0 at 0x11c8 can complete the first chained
+census, then request 0x12b3 again during entry record collection.
+See gp209/log.qjYhcm and the plan reproduction. The shared work
+limit or the deadline still stops intake. Investigate ownership
+between _publish_missing_caller_8616 and the importer. Closure
+requires a complete live premise, refusal on byte withdrawal and
+a strict DOS replay. The conditional result remains separate.

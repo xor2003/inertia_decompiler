@@ -8,6 +8,15 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP209 (12632bce3). The first plan entry gives the exact nested
+--boot-managed --boot-caller command. Look at gp209/log.qjYhcm
+and worktree.json. 0x11c8 can now succeed once during publication
+of 0x11a0. Trace the next 0x12b3 request inside the importer's
+collection, including the requesting site and artifact identity.
+Check whether a scoped demand can avoid collecting later sites
+before accepting any shared evidence. Preserve the public
+withdrawal test and the independent GP208 selector refusal.
+
 GP208 (be68f3d40). See the first plan entry for --native-entry
 commands on GP207f. 0x11a0 reproduces the exact strict worker
 refusal in 3.59s. For 0x1110 the three near CALLs permit CS

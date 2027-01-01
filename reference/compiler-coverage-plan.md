@@ -89,6 +89,56 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP209 Managed parent and child derivations, 2 January 2027
+
+Evidence in .cache/agent-tool-output/cov-1224/gp209/. Within one
+traversal a managed raw boot premise may supply a parent replay after
+fresh admission with no services and recheckable returns. Direct child
+edges consume the fresh chained factory. Subsequent consumers still
+need live evidence. The small regression saw two successful parent
+passes before the first change and two child passes before the second.
+It now requires one each and withdraws a prior callee byte.
+
+Reproduce the nested worker demand independently of the GP208
+native entry probe. This measures managed intake including the cost
+of publishing a missing caller. Only the decoded caller can match.
+
+```sh
+case_dir=.cache/gp207f-dos/dense_switch-msc51-small/case-000
+PYTHON_JIT=1 nice -n10 .venv/bin/python -m tools.dev.repro_entry_projection \
+    "$case_dir/DENSW.EXE" "$case_dir"/*.kvikdos-launch.json 0x1110 \
+    --boot-managed --boot-caller 0x11a0 --boot-call 0x11c8
+```
+
+On GP141f baseline log.fMuTbX the second 0x12b3 pass left too
+little work for 0x11c8. After both changes log.9Xby0L reaches
+0x11c8 at 119229 units with raw/normalized/classified/materialized/failed
+1306/1306/1306/1306/0. Another parent demand in the importer's
+collection then hits the shared limit at 128014/128000. The GP207f
+native worktree replay hit the deadline instead at the same parent
+(worktree.json, 51.54s). Neither result accepts the whole domain.
+
+12632bce3. Source selection 467 passed (242.31s), final CLI 53
+passed, rebuilt native selection 468 passed (203.45s), architecture
+fast passed. CLI lint passed. IR lint still fails with 19 existing
+findings. Scoped ty reports 618 IR and 67 tool diagnostics as on
+the parent tree, including the object versus Sequence argument
+at the updated factory. No broad acceptance gate claimed.
+
+Installed managed intake timed out at 0x11c8 (installed.json,
+51.12s, 107262 units). The first GP141f enclosing return also
+expired at 0x1225 (with-prefix.json, 50.26s, 1991/1992).
+DOS .cache/gp209-dos conditional full_program 255/255 (133.36s),
+both bodies identical to GP207, three scalar calls retained, dispatch
+16/16 matched (5.39s). RET 254, STORE 2 and BRANCH 1 all reported
+behavior_failed. Strict .cache/gp209f-dos (57.99s) still reports
+call_preservation_unproved and terminal_jump_selector_window_unproved.
+Both suite exits 1. No new accepted cell.
+A separate unchanged-budget GP141f return replay passed in 36.21s
+(quiet.json, 1992/1992 at 0x1225, 125114 units).
+
+00:30:23 to 00:55:58 CET, 25m35s wall including build and replay waits.
+
 ### GP208 Reproduce independent entry refusals without worker replay, 2 January 2027
 
 be68f3d40. Evidence .cache/agent-tool-output/cov-1224/gp208/.
