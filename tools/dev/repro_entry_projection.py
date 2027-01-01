@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 from functools import partial
@@ -194,6 +195,27 @@ class BootCallStatus(StrEnum):
     NO_CONTINUATION_CANDIDATE = "no_continuation_candidate"
 
 
+class BootWorkStage(StrEnum):
+    """Points in a single request, including unsuccessful attempts."""
+
+    START = "start"
+    PREFIX = "prefix"
+    PARENT = "parent"
+    FINISH = "finish"
+
+
+@dataclass(frozen=True, slots=True)
+class BootWorkCheckpoint:
+    """Cumulative shared work including charges outside completed census rows."""
+
+    stage: BootWorkStage
+    elapsed_s: float
+    shared_units: int
+    shared_limit: int
+    remaining_units: int
+    deadline_expired: bool
+
+
 @dataclass(frozen=True, slots=True)
 class BootReturnProbe:
     """A return or child verdict with the worker's prepared sites and deadline state."""
@@ -201,6 +223,7 @@ class BootReturnProbe:
     status: BootCallStatus
     prefix_sites: tuple[int, ...]
     census_deadline_expired: bool
+    work_checkpoints: tuple[BootWorkCheckpoint, ...]
 
 
 def _boot_return_status(
@@ -219,13 +242,27 @@ def _boot_return_status(
     from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
 
     with declared_entry_dependency_traversal_scope_8616() as traversal:
-        status, prior = _prove_boot_return_status(project, root, source, site, child_site, with_prefix)
-        return BootReturnProbe(status, prior, deadline_reached_8616(traversal.effective_census_deadline_8616))
+        checkpoints: list[BootWorkCheckpoint] = []
+        start = perf_counter()
+
+        def mark(stage: BootWorkStage) -> None:
+            if with_prefix:
+                used, limit = traversal.census_work_units, traversal.census_work_limit
+                checkpoints.append(BootWorkCheckpoint(
+                    stage, perf_counter() - start, used, limit, limit - used,
+                    deadline_reached_8616(traversal.effective_census_deadline_8616),
+                ))
+
+        mark(BootWorkStage.START)
+        status, prior = _prove_boot_return_status(project, root, source, site, child_site, with_prefix, mark)
+        mark(BootWorkStage.FINISH)
+        expired = deadline_reached_8616(traversal.effective_census_deadline_8616)
+        return BootReturnProbe(status, prior, expired, tuple(checkpoints))
 
 
 def _prove_boot_return_status(
     project: Project, root: int, source: Real16InvocationSource8616, site: int, child_site: int | None,
-    with_prefix: bool,
+    with_prefix: bool, mark: Callable[[BootWorkStage], None],
 ) -> tuple[BootCallStatus, tuple[int, ...]]:
     """Prove the whole return or isolate a single child with optional authenticated caller records."""
     from inertia.ir import entry_domain_call_preservation as owner
@@ -241,11 +278,13 @@ def _prove_boot_return_status(
         return BootCallStatus.CENSUS_MISSING, ()
     resolver = partial(resolve_direct_call_target_from_instruction_8616, project)
     prior = returns.prepare_boot_prefix_8616(project, source, body, boundary, site) if with_prefix else ()
+    mark(BootWorkStage.PREFIX)
     if with_prefix and not prior:
         return BootCallStatus.PREFIX_UNBOUND, ()
     sites = tuple(record.callsite_addr for record in prior)
     request = returns.RawBootCallRequest8616(source, site, prior)
     link = returns._descend(project, request, body, boundary, resolver)
+    mark(BootWorkStage.PARENT)
     if link is None:
         return BootCallStatus.PARENT_UNBOUND, sites
     if child_site is None:
@@ -364,6 +403,7 @@ def boot_call(
         }
         if with_prefix:
             evidence["prefix_sites"] = result.prefix_sites
+            evidence["work_checkpoints"] = [asdict(mark) for mark in result.work_checkpoints]
             evidence["census_deadline_expired"] = result.census_deadline_expired
         return result.status, evidence
     domain = _raw_boot_invocation_premise_8616(project, root, site, source)

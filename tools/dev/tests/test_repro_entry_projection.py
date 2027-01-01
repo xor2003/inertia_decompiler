@@ -411,6 +411,12 @@ def test_boot_return_with_prefix_proves_both_callees(monkeypatch, returns):
     if returns:
         assert status is probe.BootCallStatus.RETURN_PROVED
         assert evidence["prefix_sites"] == (PREFIX_CALL,)
+        phases = evidence["work_checkpoints"]
+        assert [row["stage"] for row in phases] == ["start", "prefix", "parent", "finish"]
+        assert phases[1]["shared_units"] > phases[0]["shared_units"]
+        assert phases[2]["shared_units"] > phases[1]["shared_units"]
+        assert all(row["remaining_units"] == row["shared_limit"] - row["shared_units"] for row in phases)
+        assert [row["elapsed_s"] for row in phases] == sorted(row["elapsed_s"] for row in phases)
         sites = [row["callsite_addr"] for row in evidence["censuses"]]
         assert sites.index(PREFIX_CALL) < sites.index(CALLSITE)
     else:
@@ -438,8 +444,13 @@ def test_boot_with_prefix_reports_inherited_deadline(monkeypatch):
     _install(monkeypatch, project, boundary, boot)
     with declared_entry_dependency_traversal_scope_8616() as outer:
         outer.census_deadline = 0.0
+        outer.census_work_units = 137
         status, evidence = probe.boot_call(project, HEAD, CALLSITE, 0x1080, prove_return=True, with_prefix=True)
     assert evidence["census_deadline_expired"]
+    marks = evidence["work_checkpoints"]
+    assert marks[0]["shared_units"] == 137
+    assert all(row["deadline_expired"] for row in marks)
+    assert all(row["stage"] != "parent" for row in marks)
     assert status is not probe.BootCallStatus.RETURN_PROVED
 
 
