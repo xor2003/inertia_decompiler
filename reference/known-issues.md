@@ -13474,3 +13474,10 @@ resource site in gp206/with-prefix.json is 0x1172 row 17, inside the
 switch while proving 0x1225. Inspect repeated binding and transfer
 work without dropping return paths or increasing budgets. Require
 the enclosing return and strict DOS replay to close the issue.
+
+### GP207 Enclosing return proved, strict worker still refuses
+
+GP206's resource failure at 0x1225 is closed for GP141f. The installed
+worker still lacks callee preservation for 0x11c8 and independent
+indirect terminal evidence at 0x117a. See GP207 handoff for both
+structured failures. Require strict generated C and DOS comparison.

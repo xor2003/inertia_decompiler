@@ -1,4 +1,4 @@
-# Inertia handoff, 1 January 2027
+# Inertia handoff, 2 January 2027
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and report
 in Russian. This file is the short handoff; the per-change log of the December
@@ -7,6 +7,17 @@ repairs is in [known issues](reference/known-issues.md) and in the
 `git show 65dd0a7fb:HANDOFF.md`.
 
 ## Tree state
+
+GP207 (e03e93ebf). GP206's enclosing return now passes on installed
+master, exit 0, 35.92s, 1992/1992. See gp207/with-prefix.json and
+managed.json. The GP206 resource issue is historical. Next inspect
+.cache/gp207f-dos/dense_switch-msc51-small/case-000/DENSW.attempt*/
+000011a0.result.json for call_preservation_unproved at 0x11c8
+(entry_domain_call_callee_unresolved) and 00001110.result.json
+for indirect_terminal_pending at 0x117a blocking the relative jump
+at 0x1177. Trace authority from authenticated entry to independent
+callee validation. A traversal-local return alone cannot discharge
+either refusal. Keep table, guard, saved-IP and worker controls.
 
 GP206 (3b1459196). The GP203 child-prefix command now proves
 0x11c8 (41.46s, 1306/1306, installed.json). Keep the independent

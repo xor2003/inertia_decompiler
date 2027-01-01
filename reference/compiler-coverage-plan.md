@@ -89,6 +89,43 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP207 Reuse guarded return effects across near calls, 2 January 2027
+
+e03e93ebf. Evidence .cache/agent-tool-output/cov-1224/gp207/.
+The baseline return hit local work at the fourth visit to 0x1110.
+Three distinct sites bound 572 rows each. An eleven-site unit loop
+reproduced census_work_exceeded in 6.14s. Replaying without the
+probe's direct DS word refused its guard. Keeping only that word and
+the table lost BP on a push/pop (store_address_unproven at 0x1200).
+Retain read authority for proven writes over the original initialized
+ranges, without exposing the original argument values.
+
+The guarded replay starts with an empty write overlay. Each CALL must
+still authenticate the actual saved IP. Each near RET must restore SP
+and leave both saved bytes untouched on every path. Reuse only within
+the current census after matching code, partition, entry register facts,
+direction, helper inputs and live table. Overlay only the returned writes.
+Controls cover early and late table changes, a forged return and a changed
+probe limit. Baseline lint-iteration and ty failures remain identical
+after location normalization. Architecture passed. Focused 18 passed.
+Eleven files passed on source and Cython (464 each, 280.94s and 184.99s,
+one warning). No broader gate claim.
+
+Installed GP141f DENSW --boot-call 0x12b3 --boot-return --boot-with-prefix
+at 0x11a0 returned return_proved, exit 0 in 35.92s. See with-prefix.json
+row 20. The 0x1225 exit has raw/normalized/classified/materialized/failed
+1992/1992/1992/1992/0, local work 18035/20000 and shared 125114/128000.
+
+Managed intake separately proved the call prefix (32.26s, 105757 shared
+units). DOS dense_switch@msc51-small in .cache/gp207-dos remains
+conditional full_program 255/255 (118.22s). Both bodies match GP206
+byte for byte. Three scalar calls remain, dispatch 16/16 matched, RET,
+STORE and BRANCH failed as expected (254, 2, 1). Strict .cache/gp207f-dos
+failed in 63.82s. Both suite exits 1. The live return proof does not
+publish universal entry or independent function evidence.
+
+23:52:55 to 00:22:05 CET, 29m10s wall including build and replay waits.
+
 ### GP206 Check guarded dispatch under the current boot frame, 1 January 2027
 
 3b1459196. Evidence .cache/agent-tool-output/cov-1224/gp206/. Decode provisional
