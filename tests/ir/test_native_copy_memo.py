@@ -347,3 +347,35 @@ def test_malformed_container_fields_keep_generic_copy(field):
     memo = seed_native_copy_memo_8616((block,))
     assert deepcopy((block,), memo) == plain
     assert memo[id(block)] is not block
+
+
+def test_unchanged_scalar_tuple_avoids_a_second_reference_array() -> None:
+    """Copying immutable payloads must not allocate a temporary slot per item."""
+    import tracemalloc
+
+    from inertia.ir.native_copy_memo import _detach_native_tuple_8616
+
+    if tracemalloc.is_tracing():
+        pytest.skip("Do not reset an enclosing allocation trace")
+    payload = (3,) * 65536
+    tracemalloc.start()
+    try:
+        result = _detach_native_tuple_8616(payload, {})
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert result is payload
+    assert peak < len(payload) * 4
+
+
+def test_late_tuple_detachment_preserves_prefix_and_shared_suffix() -> None:
+    """The first child requiring a clone can follow an unchanged prefix."""
+    from inertia.ir.native_copy_memo import _detach_native_tuple_8616
+
+    child = [2]
+    payload = (0, "one", child, 3, child)
+    memo = {}
+    result = _detach_native_tuple_8616(payload, memo)
+    assert result == payload and result is not payload
+    assert result[2] is result[4] and result[2] is not child
+    assert memo[id(payload)] is result

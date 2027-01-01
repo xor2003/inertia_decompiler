@@ -14,12 +14,12 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
 from collections.abc import Callable
 from copy import deepcopy
 from typing import cast
+
+import cython
 
 from .call_stack_coordinates import IRCallStackCoordinates8616
 from .core import (
@@ -40,7 +40,6 @@ from .core import (
 )
 from .dead_temporary_normalization import DeadTemporaryDecision8616, DeadTemporaryDecisionKind8616
 from .instruction_origin import IRInstructionOrigin8616
-import builtins
 
 __all__ = ["native_copy_memo_producers_8616", "seed_native_copy_memo_8616", "seed_native_decisions_8616"]
 
@@ -113,6 +112,7 @@ def _detach_native_field_8616(value: object, memo: object) -> object:
     return _detach_native_node_8616(value, memo)
 
 
+@cython.ccall
 def _detach_native_tuple_8616(
     items: object, memo: object,
 ) -> object:
@@ -122,13 +122,24 @@ def _detach_native_tuple_8616(
     existing = memo.get(identity, _MISSING_8616)
     if existing is not _MISSING_8616:
         return cast(tuple[object, ...], existing)
-    detached = [_detach_native_field_8616(item, memo) for item in iter(items)]
+    # Leave unchanged tuples in place. Only a changed child needs
+    # output slots, and every preceding element still has its identity.
+    source = cast(tuple[object, ...], items)
+    detached: list[object] | None = None
+    index: cython.Py_ssize_t
+    item: object
+    for index, item in enumerate(source):
+        child = _detach_native_field_8616(item, memo)
+        if child is not item:
+            if detached is None:
+                detached = list(source)
+            detached[index] = child
     # A mutable child may recursively copy this tuple before returning.
     # Reuse that completed tuple so the child's back-reference stays exact.
     existing = memo.get(identity, _MISSING_8616)
     if existing is not _MISSING_8616:
         return cast(tuple[object, ...], existing)
-    if all(new is old for new, old in builtins.iter(zip(detached, items, strict=True))):
+    if detached is None:
         return items
     result = tuple(detached)
     memo[identity] = result
