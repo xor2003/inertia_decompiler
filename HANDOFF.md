@@ -8,6 +8,13 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP167 adds --boot-continuation. Use GP148 with 0x14a6 --boot-call
+0x12a2 --boot-continuation. The GP141f strict image reports
+near_return_continuation_memory_form_unproved at 0x1630 in 2.45 s
+including startup. See gp167/quick.json. Next trace the DS spill and
+its intervening writes, aliases and call effects before admitting
+any new continuation. Recheck full GP163 and GP149 separately.
+
 GP166 (142afd6d3) closes the 0x12a2 caller census at 19990/20000
 with 3482 facts. The call binding exists. The scoped callee 0x14a6
 still lacks a proven return at 0x1630. See gp166/direct.log and

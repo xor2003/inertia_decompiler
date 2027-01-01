@@ -455,3 +455,43 @@ def test_summary_includes_nested_budget_site_only_for_work_refusal():
         "function_addr": 3, "block_addr": 4, "instruction_addr": 5, "row_index": 6,
     }
     assert probe.census_summary([replace(row, failure=None)])["first_exhaustion"] is None
+
+
+@pytest.mark.parametrize(("code", "proven"), [("5b ffe3", True), ("8f060601 ff260601", False)])
+def test_boot_continuation_isolates_native_return_form(monkeypatch, code, proven):
+    """A popped register can prove a return. A DS spill still needs a memory proof."""
+    from inertia.frontend.x86_16.frontend_near_return_continuation import NearReturnContinuationFailure8616
+    from tests.ir.test_raw_boot_call_prefix import HEAD, PREFIX_CALL, _install, _prefix_world
+
+    project, boundary, _, boot = _prefix_world(callee_code=bytes.fromhex(code))
+    _install(monkeypatch, project, boundary, boot)
+    status, evidence = probe.boot_call(project, HEAD, PREFIX_CALL, 0x1040, continuation=True)
+    assert status is (probe.BootCallStatus.CONTINUATION_PROVED if proven else probe.BootCallStatus.REFUSED)
+    assert evidence["raw_fact_count"] == evidence["normalized_fact_count"] == evidence["classified_fact_count"] == 1
+    assert (evidence["materialized_count"], evidence["failure_count"]) == (int(proven), int(not proven))
+    record, = evidence["records"]
+    assert record["terminal_addr"] == 0x1040 + (1 if proven else 4)
+    assert record["failure"] == (None if proven else NearReturnContinuationFailure8616.MEMORY_FORM_UNPROVED.value)
+    assert probe.boot_call(project, HEAD, PREFIX_CALL, 0x1080, continuation=True) == (probe.BootCallStatus.EDGE_MISMATCH, None)
+
+
+def test_boot_continuation_does_not_promote_an_empty_inventory(monkeypatch):
+    from tests.ir.test_raw_boot_call_prefix import HEAD, PREFIX_CALL, _install, _prefix_world
+
+    project, boundary, _, boot = _prefix_world()
+    _install(monkeypatch, project, boundary, boot)
+    status, evidence = probe.boot_call(project, HEAD, PREFIX_CALL, 0x1040, continuation=True)
+    assert status is probe.BootCallStatus.NO_CONTINUATION_CANDIDATE
+    assert not evidence["records"]
+    with pytest.raises(ValueError):
+        probe.boot_call(project, HEAD, PREFIX_CALL, 0x1040, continuation=True, prove_return=True)
+
+
+@pytest.mark.parametrize("options", [[], ["--boot-call", "2", "--boot-return"], ["--boot-call", "2", "--boot-with-prefix"]])
+def test_boot_continuation_requires_an_isolated_call(monkeypatch, options):
+    import sys
+
+    monkeypatch.setattr(sys, "argv", ["probe", "x.exe", "x.json", "1", "--boot-continuation", *options])
+    with pytest.raises(SystemExit) as error:
+        probe._parse_args()
+    assert error.value.code == 2

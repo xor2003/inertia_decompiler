@@ -71,7 +71,10 @@ def _recompute(boot: object) -> object:
     return program_from_mz_bytes(boot.source, boot.environment, code_ranges=boot.image.code_ranges)
 
 
-def _prefix_world(*, second_call: bool = False, returns: bool = True, nested: bool = False, joined: bool = False) -> tuple:
+def _prefix_world(
+    *, second_call: bool = False, returns: bool = True, nested: bool = False, joined: bool = False,
+    callee_code: bytes | None = None,
+) -> tuple:
     """Retain genuine bytes, frontend census and raw native IR.
 
     ``eb 1e`` at the head jumps to the prior CALL at ``0x1020``; that
@@ -95,6 +98,9 @@ def _prefix_world(*, second_call: bool = False, returns: bool = True, nested: bo
         image[0x41:0x43] = bytes.fromhex("ebfd")
     if nested:
         image[0x40:0x45] = bytes.fromhex("90e83c00c3")
+    if callee_code is not None:
+        assert 0 < len(callee_code) <= 0x40 and not nested and returns
+        image[0x40:0x40 + len(callee_code)] = callee_code
     image[0x80] = 0xC3
     environment = ProgramEnvironment(
         psp_segment=0xF0, allocation=bytes(0x300),
@@ -109,7 +115,7 @@ def _prefix_world(*, second_call: bool = False, returns: bool = True, nested: bo
         environment,
         code_ranges=(
             LinearRange(HEAD, head_end - HEAD),
-            LinearRange(0x1040, 5 if nested else 1),
+            LinearRange(0x1040, len(callee_code) if callee_code else (5 if nested else 1)),
             LinearRange(0x1080, 1),
         ),
     )

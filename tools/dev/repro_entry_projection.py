@@ -39,6 +39,7 @@ from tools.dosunit.catalog.real16_kvikdos_input import read_project_input
 if TYPE_CHECKING:
     from angr import Project
 
+    from inertia.frontend.x86_16.frontend_direct_callsite_index import DecodedDirectCallsite8616
     from inertia.ir.entry_domain_call_preservation import Real16InvocationSource8616
     from inertia.validation.declared_entry_premise import EntryPremiseReceipt8616
 
@@ -189,6 +190,8 @@ class BootCallStatus(StrEnum):
     RETURN_PROVED = "return_proved"
     PARENT_UNBOUND = "parent_unbound"
     PREFIX_UNBOUND = "prefix_unbound"
+    CONTINUATION_PROVED = "continuation_proved"
+    NO_CONTINUATION_CANDIDATE = "no_continuation_candidate"
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,10 +255,78 @@ def _prove_boot_return_status(
     return (BootCallStatus.CHILD_BOUND if record is not None else BootCallStatus.REFUSED), sites
 
 
+def _boot_edge(
+    source: Real16InvocationSource8616, root: int, site: int, target: int,
+) -> DecodedDirectCallsite8616 | None:
+    """Require a unique native edge from the requested caller and instruction."""
+    matches = [
+        row for row in source.callsite_index.for_encoded_target(target)
+        if row.caller_start == root and row.callsite_addr == site
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _boot_continuation(
+    project: Project, callsite: DecodedDirectCallsite8616,
+) -> tuple[BootCallStatus, dict[str, object] | None]:
+    """Inspect only indirect return candidates under the indexed CALL frame premise."""
+    from inertia.frontend.x86_16.frontend_instruction_reachability import collect_instruction_reachability_8616
+    from inertia.frontend.x86_16.frontend_near_return_continuation import prove_near_return_continuations_8616
+    from inertia.ir.entry_domain_call_preservation import _near_return_frame_premise_8616
+
+    target = callsite.target_addr
+    image = project.loader.find_object_containing(target)
+    if image is None:
+        return BootCallStatus.CENSUS_MISSING, None
+    premise = _near_return_frame_premise_8616(project, target, callsite)
+    reach = collect_instruction_reachability_8616(
+        project, entry=target, region_start=image.min_addr, region_end=image.max_addr + 1,
+    )
+    proof = prove_near_return_continuations_8616(
+        reach.blocks, reach.successor_edges, entry=target, premise=premise,
+    )
+    evidence = proof.to_dict()
+    evidence.update(block_count=len(reach.blocks), edge_count=len(reach.successor_edges),
+                    inventory_complete=reach.inventory_complete)
+    if not proof.raw_fact_count:
+        return BootCallStatus.NO_CONTINUATION_CANDIDATE, evidence
+    return (BootCallStatus.CONTINUATION_PROVED if proof.complete else BootCallStatus.REFUSED), evidence
+
+
+def _managed_boot_call(
+    project: Project, root: int, site: int, source: Real16InvocationSource8616,
+) -> tuple[BootCallStatus, dict[str, object]]:
+    """Run worker intake under its normal deadline and retain all attempted censuses."""
+    from inertia.ir.direct_evidence_deadline import deadline_reached_8616
+    from inertia.ir.entry_domain_call_preservation import (
+        _active_premise_resolution_8616,
+        _collection_premise_resolution_8616,
+        _registered_invocation_premise_8616,
+    )
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    with (declared_entry_dependency_traversal_scope_8616() as traversal,
+          _collection_premise_resolution_8616(project),
+          observe_invocation_censuses_8616() as rows):
+        resolution = _active_premise_resolution_8616(project)
+        assert resolution is not None
+        domain = _registered_invocation_premise_8616(project, root, site, source, resolution)
+        if domain is None:
+            status = BootCallStatus.CENSUS_MISSING
+        else:
+            status = BootCallStatus.PROVED if domain.complete else BootCallStatus.REFUSED
+        return status, {
+            "domain": None if domain is None else domain.to_dict(),
+            "census_deadline_expired": deadline_reached_8616(traversal.effective_census_deadline_8616),
+            "census_summary": census_summary(rows),
+            "censuses": [asdict(row) for row in rows],
+        }
+
+
 @native_import_request_8616()
 def boot_call(
     project: Project, root: int, site: int, target: int, *, child_site: int | None = None,
-    prove_return: bool = False, managed: bool = False, with_prefix: bool = False,
+    prove_return: bool = False, managed: bool = False, with_prefix: bool = False, continuation: bool = False,
 ) -> tuple[BootCallStatus, dict[str, object] | None]:
     """Probe raw startup or run the managed intake with its preceding call records."""
     from inertia.ir.entry_domain_call_preservation import (
@@ -267,37 +338,18 @@ def boot_call(
     )
 
     isolated = prove_return or child_site is not None
-    if sum((child_site is not None, prove_return, managed)) > 1 or (with_prefix and not isolated):
+    if sum((child_site is not None, prove_return, managed, continuation)) > 1 or (with_prefix and not isolated):
         raise ValueError("Select one boot probe mode and use caller prefixes only for return or child probes")
     source = _invocation_premise_source_8616(project)
     if source is None:
         return BootCallStatus.SOURCE_MISSING, None
-    matches = [
-        row for row in source.callsite_index.for_encoded_target(target)
-        if row.caller_start == root and row.callsite_addr == site
-    ]
-    if len(matches) != 1:
+    edge = _boot_edge(source, root, site, target)
+    if edge is None:
         return BootCallStatus.EDGE_MISMATCH, None
+    if continuation:
+        return _boot_continuation(project, edge)
     if managed:
-        from inertia.ir.direct_evidence_deadline import deadline_reached_8616
-        from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
-
-        with (declared_entry_dependency_traversal_scope_8616() as traversal,
-              _collection_premise_resolution_8616(project),
-              observe_invocation_censuses_8616() as rows):
-            resolution = _active_premise_resolution_8616(project)
-            assert resolution is not None
-            domain = _registered_invocation_premise_8616(project, root, site, source, resolution)
-            if domain is None:
-                status = BootCallStatus.CENSUS_MISSING
-            else:
-                status = BootCallStatus.PROVED if domain.complete else BootCallStatus.REFUSED
-            return status, {
-                "domain": None if domain is None else domain.to_dict(),
-                "census_deadline_expired": deadline_reached_8616(traversal.effective_census_deadline_8616),
-                "census_summary": census_summary(rows),
-                "censuses": [asdict(row) for row in rows],
-            }
+        return _managed_boot_call(project, root, site, source)
     if isolated:
         with observe_invocation_censuses_8616() as rows:
             result = _boot_return_status(project, root, source, site, child_site, with_prefix)
@@ -341,6 +393,8 @@ def _parse_args() -> argparse.Namespace:
     mode.add_argument("--switch-entry-guard", action="store_true",
                       help="Check an entry guard without assuming the observed index or other data inputs.")
     boot_mode = parser.add_mutually_exclusive_group()
+    boot_mode.add_argument("--boot-continuation", action="store_true",
+                           help="Check indirect return candidates under the CALL premise only. No caller replay.")
     boot_mode.add_argument("--boot-managed", action="store_true",
                            help="Resolve the requested call through worker intake with preceding call records.")
     boot_mode.add_argument("--boot-return", action="store_true",
@@ -352,13 +406,15 @@ def _parse_args() -> argparse.Namespace:
     args = parser.parse_args()
     if args.boot_with_prefix and not (args.boot_return or args.boot_child is not None):
         parser.error("--boot-with-prefix requires --boot-return or --boot-child")
-    if (args.boot_child is not None or args.boot_return or args.boot_managed) and args.boot_call is None:
-        parser.error("--boot-child, --boot-managed and --boot-return require --boot-call")
+    if (args.boot_child is not None or args.boot_return or args.boot_managed or args.boot_continuation) and args.boot_call is None:
+        parser.error("--boot-child, --boot-managed, --boot-continuation and --boot-return require --boot-call")
     return args
 
 
 def _boot_evidence_field(args: argparse.Namespace) -> str:
     """Keep the raw domain and each specialized probe distinct in JSON."""
+    if args.boot_continuation:
+        return "continuation"
     if args.boot_managed:
         return "managed"
     if args.boot_return:
@@ -385,12 +441,14 @@ def main() -> int:
     if args.boot_call is not None:
         status, domain = boot_call(
             project, boot.entry.linear(), args.boot_call, args.address,
-            child_site=args.boot_child, prove_return=args.boot_return, managed=args.boot_managed, with_prefix=args.boot_with_prefix,
+            continuation=args.boot_continuation, child_site=args.boot_child,
+            prove_return=args.boot_return, managed=args.boot_managed, with_prefix=args.boot_with_prefix,
         )
         field = _boot_evidence_field(args)
         result = {"status": status, "site": args.boot_call, "root": boot.entry.linear(), field: domain}
         print(json.dumps({**context, "elapsed_s": perf_counter() - started, "boot_call": result}, sort_keys=True))
-        return int(status not in (BootCallStatus.PROVED, BootCallStatus.CHILD_BOUND, BootCallStatus.RETURN_PROVED))
+        return int(status not in (BootCallStatus.PROVED, BootCallStatus.CHILD_BOUND, BootCallStatus.RETURN_PROVED,
+                                  BootCallStatus.CONTINUATION_PROVED))
     if args.call_path:
         from inertia.ir.declared_call_path import replay_call_path_head_8616
 

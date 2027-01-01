@@ -13123,3 +13123,10 @@ See gp166/direct.log and quick.log. The frontend near-return
 proof must distinguish return-word transport from unproved
 writes, alternate entry and segment changes. Keep the GP149
 work overrun and strict selector and preservation refusals open.
+
+### GP167 Reproduce the 0x1630 refusal without replaying startup
+
+Run the GP167 command in the plan. The native frame premise supplies
+return address 0x12a5. It does not prove the memory operand at 0x1630
+contains that address. Keep the GP166 strict blockers and require
+negative alias, memory mutation and segment controls for any new proof.

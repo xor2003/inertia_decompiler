@@ -89,6 +89,38 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP167 Isolate native indirect return candidates, 1 January 2027
+
+Use GP148's authenticated DENSW image and receipt with the remaining
+arguments `0x14a6 --boot-call 0x12a2 --boot-continuation`.
+This mode requires a unique indexed edge from the boot entry. It
+uses the mapped instruction inventory and the actual near CALL
+frame premise. Inspect `boot_call.continuation.records` and the
+five counts. It does not execute the caller, close the callee or
+authorize a transfer. No indirect candidate is a non-success.
+Use GP163's full probe to test consumption separately.
+
+In `.cache/agent-tool-output/cov-1224/gp167/quick.json` the
+isolated run took 2.45 s including Python startup (0.19 s in the
+probe). Block 0x162a, terminal 0x1630, 86 blocks and 128 edges,
+1/1/1/0/1, near_return_continuation_memory_form_unproved.
+The same refusal occurred after GP166's full caller binding.
+
+The focused fixture uses a native CALL with a register POP and
+indirect JMP as the positive neighbor. A matched DS memory spill
+and indirect reload still refuse. The empty RET inventory, wrong
+target, mixed modes and missing callsite cannot claim a proof.
+Scoped lint and ty passed. 170 diagnostic, startup and continuation
+tests passed. No changes to decompiler semantics or limits.
+
+GP163 caller check in proof.json (28.16 s) still reports parent_unbound
+after the 19990-unit successful census. GP149 in edge.json (39.75 s)
+reports the same first exhaustion at index 11, 20154/20000 local,
+88132 shared, 3049/3049/3049/3048/1. Neither hit a deadline. Fresh
+DOS comparisons using retained gp166r-dos generated C matched
+255/255 and 16/16 inputs. RET 254, STORE 2 and BRANCH 1 were all
+detected. No fresh whole-cell run, full gates or strict promotion.
+
 ### GP166 Close the 0x12a2 caller census, 1 January 2027
 
 142afd6d3. Repeat GP163 with the strict GP141f image and receipt.
