@@ -89,6 +89,48 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP158 Allocate detached tuple slots only on change, 1 January 2027
+
+48bca5fbf. Evidence in .cache/agent-tool-output/cov-1224/gp158.
+Diagnostic source trace pairs2.log stopped after 0x129f. Across
+successful fresh bindings, 3215 rows had a previously seen artifact
+block and a different native object. No complete pair recurred.
+This instrumented run cannot authorize reuse across censuses.
+
+The GP148 child probe under cProfile in the mixed worktree recorded
+20709 tuple detachment calls (child.prof). The prior algorithm built a
+list even when the whole tuple was reusable, then scanned identities a
+second time. Defer allocation until the first changed child. Keep the
+memo lookup after visiting children for recursive graphs. With a tuple
+of 65536 identical scalar values, copybench.py measured peak traced
+allocations of 562736 bytes before and 112 after in Cython (red, new).
+The focused allocation test failed before and passed after. Shared
+suffix, cyclic payload and source isolation controls passed. Scoped
+lint and ty clean, 52 tests passed in source, compiled and installed
+runs each. No full gates or elapsed-time claim.
+
+Installed GP149 edge.json exited 1. At index 13 the 0x12b3 census
+crossing 0x129f still refused with census_work_exceeded at 20003
+local and 108835 shared (3049/3049/3049/3048/1). Through 0x16a1
+shared work was 88832 after GP157. The final row at 0x12ca also
+exceeded shared work (128068). The managed deadline flag was set
+at report time with no individual deadline refusal.
+
+GP148 --boot-child 0x138f on the installed build exited 0 child_bound,
+14990 shared with all GP157 counts unchanged. Fresh declared gp158-dos
+completed the previously timed out full program. Both C bodies match
+GP155 byte for byte. The three dispatch(sel) calls still pass a word
+by value. DOS 255/255, 16/16 dispatch inputs matched, RET 254, STORE 2
+and BRANCH 1 all behavior_failed. The cell passed conditionally and the
+suite exited 1. Whole-tail severity conditional, merge gate hold.
+No strict promotion and no inference about the cause of the earlier
+timeout from differently loaded runs.
+
+A second GP149 run (repeat.json) exited 1 without a deadline, same
+first exhaustion, same work through 0x12ca. Investigate the bounded
+callee replay at 0x1634 and its exact entry premises before proposing
+any reuse across calls.
+
 ### GP157 Share admitted loop edges within one discovery, 1 January 2027
 
 The comparison candidate, counted candidate and guarded scan each

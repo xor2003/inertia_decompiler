@@ -13056,3 +13056,9 @@ GP157 on a loaded host hit the managed deadline after 0x129f and
 the declared DENSW 0x1ff0 decompilation timeout. Tail validation
 reported uncollected and hold. Repeat GP149 and the declared cell
 on a quiet host. The 16 matching dispatch inputs only cover 0x1f60.
+
+GP158 supersedes the GP157 declared timeout with a fresh conditional
+full-program match. Strict acceptance remains open. GP149 repeat.json
+reproduced index 13 local work exhaustion without deadline expiry
+and 128068 shared at 0x12ca. The tuple allocation change preserves
+the evidence budget and cannot by itself close this refusal.

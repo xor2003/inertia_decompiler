@@ -8,6 +8,13 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP158 (48bca5fbf) removes temporary storage for unchanged tuples.
+Fresh declared gp158-dos completed conditionally with controls.
+GP149 repeat.json reached index 13 without deadline, 0x12b3 crossing
+0x129f at 20003 local. Native identity pairs did not recur. Check
+0x1634 replay inputs and the eligibility of its existing verified
+leaf transfer. Keep strict acceptance open.
+
 GP157 (af6d44552) shares admitted edges. See gp157/base.json and
 candidate.json for 0x138f, 15078 to 14990 with identical facts.
 GP149 deadline after 0x129f. Fresh declared gp157-dos main timed
