@@ -416,6 +416,18 @@ def _return_suffix(
     return ()
 
 
+def independent_boot_child_records_8616(
+    project: object, body: IRFunctionArtifact, boundary: ExactFunctionRangeBoundary8616,
+    site: int, resolver: DirectCallTargetResolver8616,
+) -> tuple[EntryDomainCallPreservation8616, ...]:
+    """Retain the independent collector's verdict without borrowing the pending loop premise."""
+    collected = owner.collect_entry_domain_call_preservations_8616(
+        project, body, boundary, direct_target_resolver=resolver,
+        selected_callsites=frozenset((site,)), universal_only=True,
+    )
+    return cast("tuple[EntryDomainCallPreservation8616, ...]", collected)
+
+
 def prove_nested_boot_prefix_8616(
     project: object, link: Real16CallChainLink8616, site: int, resolver: DirectCallTargetResolver8616,
 ) -> Real16InvocationDomain8616 | None:
@@ -440,11 +452,7 @@ def prove_nested_boot_prefix_8616(
     if any(target in ancestors for target in block.successor_addrs):
         # Never use the pending prefix as its own premise. A syntactic cycle
         # requests evidence only. The census decides whether the edge is live.
-        collected = owner.collect_entry_domain_call_preservations_8616(
-            project, body, link.callee_boundary, direct_target_resolver=resolver,
-            selected_callsites=frozenset((site,)), universal_only=True,
-        )
-        offered = cast("tuple[EntryDomainCallPreservation8616, ...]", collected)
+        offered = independent_boot_child_records_8616(project, body, link.callee_boundary, site, resolver)
         if len(offered) == 1 and offered[0].failure is None:
             records += offered
     return _derive(project, link, site, records)

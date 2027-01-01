@@ -220,25 +220,51 @@ def test_tail_premise_checks_the_live_projection(installed_leaf, monkeypatch, ch
     assert report.to_dict()["receipt"] == report.receipt.to_dict()
 
 
-@pytest.mark.parametrize("offset", [0, 1])
-def test_boot_call_uses_a_verified_launch_and_exact_target(tmp_path, monkeypatch, capsys, offset):
-    """A nearby label cannot substitute for the encoded near-call destination."""
-    import json
+def _boot_launch(tmp_path, code):
+    """Bind a small executable to an authentic launch receipt for the CLI."""
     import struct
-    import sys
 
     from tools.compiler_toolchain.tests.test_static_launch_services import _test_launch
     from tools.dosunit.catalog.real16_kvikdos_input import write_launch_receipt
 
     data = bytearray(128)
     struct.pack_into("<14H", data, 0, 0x5A4D, 128, 1, 0, 2, 8, 65535, 5, 32, 0, 3, 1, 28, 0)
-    data[51:56] = bytes.fromhex("e80100c3c3")
+    data[51:51 + len(code)] = code
     binary = tmp_path / "TEST.EXE"
     binary.write_bytes(data)
     launch = _test_launch(tmp_path, bytes(data))
     boot = launch.program_boot(binary)
     receipt = write_launch_receipt(tmp_path, launch, boot)
     root = boot.entry.linear()
+    return binary, receipt, root
+
+
+def test_independent_child_cli_binds_only_the_selected_record(tmp_path, monkeypatch, capsys):
+    """The universal record is distinct from an authenticated entry or a complete return."""
+    import json
+    import sys
+
+    binary, receipt, root = _boot_launch(tmp_path, bytes.fromhex("e80100c3 e80100c3 c3"))
+    argv = ["repro", str(binary), str(receipt), hex(root + 4), "--boot-independent-child", hex(root + 4)]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as error:
+        probe.main()
+    assert error.value.code == 2
+    argv.extend(["--boot-call", hex(root)])
+    assert probe.main() == 0
+    report = json.loads(capsys.readouterr().out)["boot_call"]
+    assert report["status"] == probe.BootCallStatus.INDEPENDENT_RECORD_PROVED
+    assert report["independent_child"]["target_addr"] == root + 8
+    assert "domain" not in report
+
+
+@pytest.mark.parametrize("offset", [0, 1])
+def test_boot_call_uses_a_verified_launch_and_exact_target(tmp_path, monkeypatch, capsys, offset):
+    """A nearby label cannot substitute for the encoded near-call destination."""
+    import json
+    import sys
+
+    binary, receipt, root = _boot_launch(tmp_path, bytes.fromhex("e80100c3c3"))
     monkeypatch.setattr(sys, "argv", ["repro", str(binary), str(receipt), hex(root + 4 + offset),
                                      "--boot-call", hex(root)])
     code = probe.main()
@@ -586,3 +612,35 @@ def test_nested_prefix_consumes_independent_loop_return(monkeypatch):
     assert row["callsite_addr"] == 0x1056
     assert row["raw_fact_count"] == row["materialized_count"] > 0
     assert row["failure_count"] == 0
+
+
+@pytest.mark.parametrize(("code", "site", "target"), [
+    ("e83d00c3", 0x1040, 0x1080),
+    ("e8d0ffc3", 0x1040, 0x1013),
+    ("e83d00c3", 0x1041, None),
+])
+def test_independent_child_record_preserves_selector_refusal(monkeypatch, code, site, target):
+    """Distinguish a backward edge needing CS evidence from a missing CALL and a universal leaf."""
+    from inertia.ir.entry_domain_call_preservation import EntryDomainCallPreservationFailure8616
+    from inertia.semantics.direct_near_call_target_binding import DirectNearCallTargetBindingFailure8616
+    from tests.ir.test_raw_boot_call_prefix import HEAD, PREFIX_CALL, _install, _prefix_world
+
+    caller = bytes.fromhex(code)
+    project, boundary, _, boot = _prefix_world(callee_code=caller)
+    _install(monkeypatch, project, boundary, boot, nested_end=0x1040 + len(caller))
+    status, evidence = probe.boot_call(project, HEAD, PREFIX_CALL, 0x1040, independent_child=site)
+    if target is None:
+        assert status is probe.BootCallStatus.CENSUS_MISSING
+        return
+    assert evidence["target_addr"] == target
+    assert evidence["raw_fact_count"] == 1
+    if target == 0x1013:
+        assert evidence["classified_fact_count"] == evidence["materialized_count"] == 0
+        assert status is probe.BootCallStatus.REFUSED
+        assert evidence["failure"] is EntryDomainCallPreservationFailure8616.SELECTOR_WINDOW_UNPROVED
+        assert evidence["binding_failure"] is DirectNearCallTargetBindingFailure8616.SELECTOR_WINDOW_UNPROVED
+        assert evidence["failure_count"] == 1
+    else:
+        assert status is probe.BootCallStatus.INDEPENDENT_RECORD_PROVED
+        assert evidence["materialized_count"] == 1
+        assert evidence["binding_failure"] is None
