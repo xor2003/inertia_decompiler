@@ -326,6 +326,7 @@ if TYPE_CHECKING:
     from .native_import_surface_cache import NativeCensusSourceBinding8616
     from .real16_boot_return import BootCallCensus8616
     from .real16_comparison_loop8616 import ComparisonLoopReplay8616
+    from .real16_nested_return import GuardedTransfer8616
     from .scoped_function_ir_view import ScopedFunctionCFGProjection8616
 
 
@@ -1550,6 +1551,7 @@ class NestedLeafFrame8616:
     sp: int
     ip: int
     probe_caller: ExactFunctionRangeBoundary8616 | None = None
+    projected: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1688,6 +1690,7 @@ class _PathCensusContext8616:
     nested_leaf_frame: NestedLeafFrame8616 | None = None
     # One census only. Recheck the live table and native block on each hit.
     verified_dispatch: tuple[int, int, SwitchGuard8616, IRBlock, tuple[int, ...]] | None = None
+    guarded_transfer: GuardedTransfer8616 | None = None
     # Only detached branch-feasibility crossings can settle a nested simulation.
     feasibility_parent: IRInstr | None = None
     accounted_work_units: cython.longlong = 0

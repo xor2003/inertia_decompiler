@@ -1286,3 +1286,37 @@ def test_backward_loop_call_uses_live_near_frame(monkeypatch, offset, leaf, earl
         changed = 0x1080 if helper else 0x1059 + offset
         project.loader.memory.store(0x1098 if helper == _VALID_SWITCH else changed, b"\xf4")
         assert not prefix.complete
+
+
+_SLOT_WRITE = (_VALID_SWITCH[:24] + bytes.fromhex("9c009500 5853c3")).ljust(48, b"\x90") + _STACK_PROBE
+_GUARD_WRITE = (_VALID_SWITCH[:24] + bytes.fromhex("9c009500 c706b600ffffc3")).ljust(48, b"\x90") + _STACK_PROBE
+
+
+@pytest.mark.parametrize("switch", [_VALID_SWITCH, _CHANGED_SWITCH, _LATE_WRITE, _SLOT_WRITE, _GUARD_WRITE],
+                         ids=["valid", "early", "late", "saved-word", "probe-limit"])
+def test_repeated_guarded_calls_share_only_frame_independent_effects(monkeypatch, switch):
+    """Cross the same probe and dispatch at distinct live IPs, withdrawing on table changes."""
+    from inertia.ir import real16_boot_return as returns
+    from inertia.ir.real16_invocation_domain import observe_invocation_censuses_8616
+
+    calls = b"".join(b"\xe8" + (0x1014 - site - 3).to_bytes(2, "little", signed=True)
+                     for site in range(0x1056, 0x1077, 3))
+    caller = bytes.fromhex("55 8bec 83ec04 c746fc0000 eb03 ff46fc 837efc0c 7d")
+    caller += bytes([len(calls) + 2]) + calls + bytes([0xeb, 0xf5 - len(calls)]) + bytes.fromhex("8be5 5d c3")
+    leaf = bytes.fromhex("558bec31c0e894005deb61" if switch in (_LATE_WRITE, _SLOT_WRITE, _GUARD_WRITE) else "558bec31c0e884005deb61")
+    project, boundary, raw, boot = _prefix_world(
+        callee_code=caller, authenticated_memory=True, earlier_leaf=leaf, child_code=switch,
+    )
+    source = _install(monkeypatch, project, boundary, boot, nested_end=0x1040 + len(caller))
+    resolver = _resolver(project)
+    link = returns._descend(project, returns.RawBootCallRequest8616(source, PREFIX_CALL, ()), raw, boundary, resolver)
+    assert link is not None
+    with observe_invocation_censuses_8616() as rows:
+        prefix = returns.prove_nested_boot_prefix_8616(project, link, 0x1056, resolver)
+    if switch != _VALID_SWITCH:
+        assert prefix is None
+        return
+    assert prefix is not None and prefix.complete, rows[-1].failure
+    assert dict(prefix.callsite_call_state)["bp"] == 252
+    project.loader.memory.store(0x1098, b"\x00")
+    assert not prefix.complete
