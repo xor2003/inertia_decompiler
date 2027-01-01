@@ -211,8 +211,11 @@ def _block_exit_versions(block: SSABlock) -> dict[_VersionKey, IRValue]:
 
 
 @cython.ccall
-def build_x86_16_ir_predecessor_map(artifact: IRFunctionArtifact) -> dict[cython.longlong, tuple[cython.longlong, ...]]:
-    """Derive deterministic in-function predecessors from typed IR CFG edges."""
+def build_x86_16_ir_predecessor_map(
+    artifact: IRFunctionArtifact,
+    retreating_edges: list[tuple[int, int]] | None = None,
+) -> dict[cython.longlong, tuple[cython.longlong, ...]]:
+    """Derive in-function predecessors and optionally collect non-increasing CFG edges."""
     block: object
     succ: object
     block_addrs = {block.addr for block in iter(artifact.blocks)}
@@ -221,6 +224,8 @@ def build_x86_16_ir_predecessor_map(artifact: IRFunctionArtifact) -> dict[cython
         for succ in block.successor_addrs:
             if succ in block_addrs:
                 pred_map.setdefault(succ, set()).add(block.addr)
+                if retreating_edges is not None and succ <= block.addr:
+                    retreating_edges.append((block.addr, succ))
     return {addr: tuple(sorted(preds)) for addr, preds in builtins.iter(sorted(pred_map.items()))}
 
 

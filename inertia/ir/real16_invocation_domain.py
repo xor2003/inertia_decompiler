@@ -6925,6 +6925,16 @@ def _scope_path_entry_8616(
     return _meet_path_state_8616(ready)
 
 
+def _scope_may_cycle_8616(
+    retreating_edges: list[tuple[int, int]], scope: Collection[int], excluded: Collection[tuple[int, int]],
+) -> bool:
+    """Every cycle requires a non-increasing edge admitted inside the current scope."""
+    for edge in retreating_edges:
+        if edge[0] in scope and edge[1] in scope and edge not in excluded:
+            return True
+    return False
+
+
 def _simulate_scope_8616(
     ctx: _PathCensusContext8616,
     artifact: IRFunctionArtifact,
@@ -6968,13 +6978,18 @@ def _simulate_scope_8616(
     if order is None:
         return Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
     blocks_by_addr = {block.addr: block for block in iter(artifact.blocks)}
-    predecessor_map = build_x86_16_ir_predecessor_map(artifact)
+    # Any directed cycle must contain a non-increasing edge. Collect
+    # those edges in the existing predecessor pass before loop discovery.
+    retreating_edges: list[tuple[int, int]] = []
+    predecessor_map = build_x86_16_ir_predecessor_map(artifact, retreating_edges)
     entries: dict[cython.longlong, _PathState8616] = {}
     exits: object = {} if prefix_exit is None else {prefix_exit[0]: prefix_exit[1]}
     replays = ()
     loop_by_block = {}
     service_loop = None
-    if comparison_loops and stop_after is not None:
+    if comparison_loops and stop_after is not None and _scope_may_cycle_8616(
+        retreating_edges, cast(Collection[int], scope), cast(Collection[tuple[int, int]], infeasible_edges),
+    ):
         from .real16_comparison_loop8616 import ComparisonLoopStep8616, loop_replays_8616
         from .real16_service_loop8616 import queried_service_loop_8616
 
