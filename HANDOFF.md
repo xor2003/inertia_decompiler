@@ -8,6 +8,13 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP164 (6dadc4e34) adds first_exhaustion.budget_site to the census
+summary when scalar work exceeds budget. Repeat GP163. See
+gp164/proof.json for 0x1692, IR row 82, inside 0x1634. Counted
+preflight finished at 19552. Next isolate repeated flag work and
+LOAD/STORE state in the 94-row block at 0x1690. Keep GP149 separate,
+gp164/edge.json index 11 exceeds 20000 by 3 without a scalar site.
+
 GP163 (2d8de8b61) extends GP162 to 0x14a6 --boot-call 0x12a2
 --boot-return --boot-with-prefix. Both prior calls are prepared.
 See gp163/proof.json for local exhaustion on 0x129f and edge.json

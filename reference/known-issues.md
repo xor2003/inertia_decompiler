@@ -13095,3 +13095,11 @@ and rerun strict DOS. The gp163f-dos run still reports
 terminal_jump_selector_window_unproved and call_preservation_unproved.
 The declared DOS comparison and three negative controls in GP163
 do not establish unconditional equivalence.
+
+### GP164 DENSW scalar replay limit, 1 January 2027
+
+The 0x12a2 parent census exhausts work at 0x1692 row 82 in the
+0x1634 callee after counted preflight. GP149 still exceeds local
+work without a scalar location. Keep these probes separate and
+preserve the GP163 strict acceptance requirements. See the GP164
+plan entry for commands, unchanged limits and evidence.

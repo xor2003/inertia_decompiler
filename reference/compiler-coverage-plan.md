@@ -89,6 +89,39 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP164 Locate work exhaustion inside nested scalar replay, 1 January 2027
+
+Repeat GP163. Read `boot_call.return.census_summary.first_exhaustion`.
+When the scalar row charge itself exceeds the limit, `budget_site`
+identifies the function, block, machine instruction and zero-based IR
+row. The row has not yet been classified. Keep the separate
+`refusal_site` for classified failures. A missing machine coordinate,
+a deadline or an unrelated structural charge supplies no scalar site.
+
+The GP163 outer refusal at 0x129f had obscured the actual stop.
+In gp164/trace.log, counted visits to 0x1690 and 0x1696 complete at
+19552 local. The exact walk then runs out of work in 0x1690. Use
+the source probe in gp164/scalar.json to distinguish scalar replay
+from preflight before budgeting another run.
+
+6dadc4e34. The focused regressions failed before the change and
+passed after it. 199 native tests passed and all three new cases
+passed again after installation. Scoped lint and ty passed for the
+diagnostic tool. The invocation owner still has 19 lint findings and
+482 ty diagnostics, unchanged after normalizing line numbers.
+No full gates. Fresh DOS comparisons on the retained GP163 generated
+C matched 255/255 and 16/16 inputs. RET, STORE and BRANCH mutations
+were detected at 254, 2 and 1. No new whole-cell acceptance.
+
+Installed gp164/proof.json (24.70 s) records 0x1634 block 0x1690,
+instruction 0x1692, row 82. GP163 counts and work remain unchanged.
+In gp164/rows.log the instruction owns 51 of 94 rows, including
+flag computations. Preserve every live effect when reducing replay.
+GP149 gp164/edge.json (38.29 s) reaches 0x12b3 at index 11 without
+a deadline. First exhaustion 20003/20000, shared 89537, counts
+3049/3049/3049/3048/1, outer 0x129f. No scalar site was observed
+there. Both probes exit 1. Do not infer the same inner row for both.
+
 ### GP163 Prepare subsequent mandatory calls after a startup join, 1 January 2027
 
 Use GP148 with `0x14a6 --boot-call 0x12a2 --boot-return --boot-with-prefix`
