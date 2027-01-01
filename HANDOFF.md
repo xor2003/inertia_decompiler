@@ -8,6 +8,12 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP149 adds a managed probe for the caller after GP148. Use GP141f
+DENSW with 0x11a0 --boot-call 0x12b3 --boot-managed. In gp149/deadline.json
+the second 0x12b3 attempt reached 0x129f after crossing 0x129a. The
+0x129f census expired under load at 121393/128000. Repeat on a quiet
+host with the two pending GP148 cells. No new matrix credit.
+
 GP148 (44d11f637) proves the DENSW nested startup return inside the
 worker's request ledger: the installed `--boot-return` probe reports
 `return_proved` at 92560 of 128000 shared units in 32 s, and

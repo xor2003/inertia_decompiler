@@ -89,6 +89,30 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP149 Trace managed startup intake through the next call, 1 January 2027
+
+Use the GP148 probe input and replace the address and options with
+`0x11a0 --boot-call 0x12b3 --boot-managed`. Allow setup time outside
+the worker's 50 s deadline (external timeout 115 s). Raw mode still
+shows the first unrecorded boundary. Managed mode runs registered
+premise intake with the original request ledger and records the
+deadline state alongside individual censuses.
+
+In .cache/agent-tool-output/cov-1224/gp149/deadline.json, inspect
+boot_call.managed.censuses for callsite 0x12b3. The first refusal site
+is 0x129a. The next is 0x129f. The 0x129f census reports
+census_deadline_exceeded at 121393 of 128000 shared units. Exit 1,
+census_missing, census_deadline_expired true. Load near 8 precludes
+timing conclusions. Repeat on a quiet host before attributing a
+semantic failure. Keep the GP148 strict and declared reruns open.
+
+Tool-only change. Both prior-return controls were red without managed
+mode and the inherited deadline control was red without the field.
+25 passed, scoped lint and ty clean. Retained GP147 declared DOS replay
+matched 255/255 and dispatch matched 16/16. Return, store and branch
+mutations yielded 254, 2 and 1, all behavior_failed. No fresh cell,
+full gate or acceptance credit.
+
 ### GP148 Prove the nested startup return inside the worker's request, 1 January 2026
 
 44d11f637. The 3750 feasibility charge was never the blocker. Measured in

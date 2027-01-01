@@ -228,9 +228,9 @@ def _prove_boot_return_status(
 @native_import_request_8616()
 def boot_call(
     project: Project, root: int, site: int, target: int, *, child_site: int | None = None,
-    prove_return: bool = False,
+    prove_return: bool = False, managed: bool = False,
 ) -> tuple[BootCallStatus, dict[str, object] | None]:
-    """Check the raw startup prefix first and use ordinary intake for registered coverage."""
+    """Probe raw startup or run the managed intake with its preceding call records."""
     from inertia.ir.entry_domain_call_preservation import (
         _active_premise_resolution_8616,
         _collection_premise_resolution_8616,
@@ -248,8 +248,28 @@ def boot_call(
     ]
     if len(matches) != 1:
         return BootCallStatus.EDGE_MISMATCH, None
-    if child_site is not None and prove_return:
-        raise ValueError("Select either an isolated child or the enclosing return")
+    if sum((child_site is not None, prove_return, managed)) > 1:
+        raise ValueError("Select one boot probe mode")
+    if managed:
+        from inertia.ir.direct_evidence_deadline import deadline_reached_8616
+        from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+        with (declared_entry_dependency_traversal_scope_8616() as traversal,
+              _collection_premise_resolution_8616(project),
+              observe_invocation_censuses_8616() as rows):
+            resolution = _active_premise_resolution_8616(project)
+            assert resolution is not None
+            domain = _registered_invocation_premise_8616(project, root, site, source, resolution)
+            if domain is None:
+                status = BootCallStatus.CENSUS_MISSING
+            else:
+                status = BootCallStatus.PROVED if domain.complete else BootCallStatus.REFUSED
+            return status, {
+                "domain": None if domain is None else domain.to_dict(),
+                "census_deadline_expired": deadline_reached_8616(traversal.effective_census_deadline_8616),
+                "census_summary": census_summary(rows),
+                "censuses": [asdict(row) for row in rows],
+            }
     if child_site is not None or prove_return:
         with observe_invocation_censuses_8616() as rows:
             status = _boot_return_status(project, root, source, site, child_site)
@@ -287,14 +307,25 @@ def _parse_args() -> argparse.Namespace:
     mode.add_argument("--switch-entry-guard", action="store_true",
                       help="Check an entry guard without assuming the observed index or other data inputs.")
     boot_mode = parser.add_mutually_exclusive_group()
+    boot_mode.add_argument("--boot-managed", action="store_true",
+                           help="Resolve the requested call through worker intake with preceding call records.")
     boot_mode.add_argument("--boot-return", action="store_true",
                            help="Replay the complete boot callee return with its ordered sibling records.")
     boot_mode.add_argument("--boot-child", type=lambda value: int(value, 0), metavar="SITE",
                            help="Probe a nested near return in the boot callee with no prior sibling records.")
     args = parser.parse_args()
-    if (args.boot_child is not None or args.boot_return) and args.boot_call is None:
-        parser.error("--boot-child and --boot-return require --boot-call")
+    if (args.boot_child is not None or args.boot_return or args.boot_managed) and args.boot_call is None:
+        parser.error("--boot-child, --boot-managed and --boot-return require --boot-call")
     return args
+
+
+def _boot_evidence_field(args: argparse.Namespace) -> str:
+    """Keep the raw domain and each specialized probe distinct in JSON."""
+    if args.boot_managed:
+        return "managed"
+    if args.boot_return:
+        return "return"
+    return "child" if args.boot_child is not None else "domain"
 
 
 def main() -> int:
@@ -316,11 +347,9 @@ def main() -> int:
     if args.boot_call is not None:
         status, domain = boot_call(
             project, boot.entry.linear(), args.boot_call, args.address,
-            child_site=args.boot_child, prove_return=args.boot_return,
+            child_site=args.boot_child, prove_return=args.boot_return, managed=args.boot_managed,
         )
-        field = "child" if args.boot_child is not None else "domain"
-        if args.boot_return:
-            field = "return"
+        field = _boot_evidence_field(args)
         result = {"status": status, "site": args.boot_call, "root": boot.entry.linear(), field: domain}
         print(json.dumps({**context, "elapsed_s": perf_counter() - started, "boot_call": result}, sort_keys=True))
         return int(status not in (BootCallStatus.PROVED, BootCallStatus.CHILD_BOUND, BootCallStatus.RETURN_PROVED))

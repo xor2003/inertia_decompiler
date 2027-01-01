@@ -12997,3 +12997,10 @@ cell timed out at 120 s under load 5 to 8 on a full partition before
 0x11a0 reported; 0x1226 still passes validation with unchanged output.
 The declared cell was not rerun. Repeat both on a quiet host with free
 disk. See the GP148 plan entry.
+
+### GP149 DENSW managed startup intake
+
+The second attempt to reach 0x12b3 crosses 0x129a and stops at 0x129f.
+The subsequent 0x129f census expired under load. Check the GP149
+managed probe and both GP148 cells on a quiet host. No semantic
+verdict for 0x129f follows from the deadline.

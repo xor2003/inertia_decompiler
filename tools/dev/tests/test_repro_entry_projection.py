@@ -341,3 +341,33 @@ def test_boot_return_shares_the_worker_request_ledger(monkeypatch):
         probe.boot_call(project, HEAD, PREFIX_CALL, 0x1040, prove_return=True)
         assert seen[-1][0] == 1000
         assert scopes._AMBIENT_DEPENDENCY_TRAVERSAL_8616.get() is outer
+
+
+@pytest.mark.parametrize("returns", [True, False])
+def test_managed_boot_call_requires_prior_return(monkeypatch, returns):
+    """Only the managed intake can cross a returning ancestor before this call."""
+    from tests.ir.test_raw_boot_call_prefix import CALLSITE, HEAD, _install, _prefix_world
+
+    project, boundary, _, boot = _prefix_world(returns=returns)
+    _install(monkeypatch, project, boundary, boot)
+    raw, _ = probe.boot_call(project, HEAD, CALLSITE, 0x1080)
+    assert raw is probe.BootCallStatus.REFUSED
+    status, evidence = probe.boot_call(project, HEAD, CALLSITE, 0x1080, managed=True)
+    assert (status is probe.BootCallStatus.PROVED) is returns
+    assert evidence["censuses"]
+    if returns:
+        assert evidence["domain"]["callsite_addr"] == CALLSITE
+
+
+def test_managed_boot_call_reports_inherited_deadline(monkeypatch):
+    """An expired outer request cannot be presented as a semantic counterexample."""
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+    from tests.ir.test_raw_boot_call_prefix import CALLSITE, HEAD, _install, _prefix_world
+
+    project, boundary, _, boot = _prefix_world()
+    _install(monkeypatch, project, boundary, boot)
+    with declared_entry_dependency_traversal_scope_8616() as outer:
+        outer.census_deadline = 0.0
+        status, evidence = probe.boot_call(project, HEAD, CALLSITE, 0x1080, managed=True)
+    assert evidence["census_deadline_expired"]
+    assert status is not probe.BootCallStatus.PROVED
