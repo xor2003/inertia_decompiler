@@ -803,3 +803,23 @@ def test_counted_preflight_reports_budget_on_last_branch(monkeypatch: pytest.Mon
         result = loops._counted_visits_8616(ctx, None, {1: None}, loop, seed, ())
         assert result is domain.Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED
         assert ledger.census_work_units == 11
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_writable_self_edge_requires_a_proved_exit(known: bool) -> None:
+    """STOSB with DEC/JNZ needs a concrete itinerary before any exit can be published."""
+    setup = bytes.fromhex("fc bf0003 b041") + bytes.fromhex("b90300" if known else "8b0e0005")
+    body = bytes.fromhex("aa 49 75fc")
+    caller = setup + body + bytes.fromhex("e80100 c3")
+    boot = _boot(caller, _environment())
+    project, _, coverage = _world(boot, len(caller))
+    point = _resize_premise(project, coverage, MODULE_BASE + len(setup) + len(body), boot)
+    if not known:
+        assert point.failure is Real16InvocationFailure8616.STORE_ADDRESS_UNPROVEN
+        assert not point.complete
+        return
+    assert point.complete, point.failure
+    state = dict(point.callsite_call_state)
+    assert (state["cx"], state["di"]) == (0, 0x303)
+    memory = dict(point.callsite_memory.known)
+    assert bytes(memory[(state["es"] << 4) + offset] for offset in range(0x300, 0x303)) == b"AAA"

@@ -76,7 +76,14 @@ def counted_loop_8616(
     ctx: domain._PathCensusContext8616, blocks: Mapping[int, IRBlock], scope: Collection[int],
     head: int, stop: int, excluded: Collection[tuple[int, int]], owned: Sequence[Collection[int]],
 ) -> ComparisonLoop8616 | None:
-    """Select a native backwards LOOP whose cyclic component can be checked visit by visit."""
+    """Prefer a native LOOP, then try a writable self-loop with the same exact preflight.
+
+    A proved single outer iteration can remove the LOOP back edge while
+    leaving an inner copying block cyclic. Only an isolated component
+    with a unique admitted entry and exit may use the fallback.
+    """
+    self_loop = None
+    attempted = None
     for addr in sorted(scope):
         ctx.work_units += 1
         rows = blocks[addr].instrs
@@ -85,10 +92,20 @@ def counted_loop_8616(
         branch_site = rows[-1].addr
         if branch_site is None:
             continue
+        if self_loop is None and addr in blocks[addr].successor_addrs and (addr, addr) not in excluded:
+            ctx.work_units += len(rows)
+            if any(row.op == "STORE" for row in rows):
+                self_loop = addr
         encoding = ctx.machine_bytes.get(branch_site, b"")
-        if len(encoding) == 2 and encoding[0] == 0xe2 and encoding[1] >= 0x80:
-            return _loop_component_8616(ctx, blocks, scope, head, stop, excluded, addr, counted=True)
-    return None
+        if attempted is None and len(encoding) == 2 and encoding[0] == 0xe2 and encoding[1] >= 0x80:
+            attempted = addr
+            region = _loop_component_8616(ctx, blocks, scope, head, stop, excluded, addr, counted=True)
+            if region is not None:
+                return region
+    if self_loop is None or self_loop == attempted:
+        return None
+    region = _loop_component_8616(ctx, blocks, scope, head, stop, excluded, self_loop, counted=True)
+    return region if region is not None and len(region.members) == 1 else None
 
 
 def _loop_component_8616(
