@@ -13293,3 +13293,12 @@ Fewer dictionary operations in source_graph_binding did not resolve
 the managed 0x12b3 deadline. GP186 edge.json reports callee_bytes at
 0x129f. Investigate branch demand in IR feasibility. Strict DOS still
 reports call_preservation_unproved and terminal_jump_selector_window_unproved.
+
+### GP187 Startup simulation work refusal
+
+The installed managed GP149 replay can reach simulation after limiting
+ordinary CALL scratch by branch demand. A timeout remains possible.
+The second attempt hit shared work first in 0x12d8 block 0x1370 row 28.
+Measure repeated callee work under the same budgets and keep incomplete
+ledger counts visible. Require strict DENSW replay to close the existing
+call_preservation_unproved and terminal_jump_selector_window_unproved.

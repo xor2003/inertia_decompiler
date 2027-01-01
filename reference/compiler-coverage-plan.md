@@ -89,6 +89,39 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP187 Restrict optional CALL refinement by branch demand, 1 January 2027
+
+d32b4413a. The GP185 profile showed 599 of the last 643 samples in
+feasibility scratch. The old map selected ordinary calls anywhere in
+a cone containing a CJMP. For owned control-only analysis, walk the
+solver's predecessor map backwards from every conditional block.
+Charge the visit and predecessor work. Outside that closure use the
+existing conservative unknown CALL transfer. Keep whole blocks, loop
+ancestors, exact cuts, observable hooks and unknown targets. Live CALL
+authentication, fetched bytes and actual execution remain mandatory.
+
+Five red controls before implementation. Added transitive reachability.
+73 source passed in 12.73s, 301 native in 116.27s and six installed in
+6.50s. Scoped lint and ty retained the existing findings. No full gates.
+GP149 managed single-worker replay using installed modules now reached
+simulation at 11847 local units before expiring at 13784 in 50.48s.
+GP186 expired during callee_bytes. The repeated GP187 run reached a
+work refusal before the deadline in 42.85s. For root 0x1226 at 0x12b3,
+first excess was shared 128001/128000, local 16367/20000, crossing
+0x129a into 0x12d8 at block and instruction 0x1370, row 28. Ledger
+1495 raw, 1495 normalized, 1495 classified, 1494 materialized, one
+failure. Final shared 128212 includes later accounting. Neither excess
+predicts the cost to finish.
+
+DENSW msc51-small conditional full_program DOS passed 255/255, both
+generated bodies unchanged from GP186, three scalar calls. Dispatch
+16/16, return 254, store 2 and branch 1 each behavior_failed. Both
+suite exits 1. Strict still decompile_failed with no new acceptance.
+Evidence .cache/agent-tool-output/cov-1224/gp187/{edge,again}.json
+and .cache/gp187{,f}-dos/.
+
+17:24:06 to 17:38:07 CET, 14m01s wall including build and replay waits.
+
 ### GP186 Reduce source graph interning work, 1 January 2027
 
 b06046f8a. GP185's final 643 samples included 249 immutable captures

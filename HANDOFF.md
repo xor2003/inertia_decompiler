@@ -8,6 +8,16 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP187 (d32b4413a). CALL scratch now respects branch demand. Managed
+GP149 reaches simulation. See .cache/agent-tool-output/cov-1224/gp187/
+again.json for first shared work excess inside 0x12d8, instruction
+0x1370 row 28, from 0x129a while proving 0x12b3. Next isolate cost
+of repeated callee visits across 0x129f, 0x12a2 and 0x12b3. Check
+callee feasibility and binding before simulation. Preserve budgets.
+301 native passed. Strict DENSW remains open. Check /home space before
+building. Twenty older gp30-backup extensions now have individual
+verified .so.tar.gz archives beside their previous locations.
+
 GP186 (b06046f8a). Graph interning checks passed in both backends.
 GP149 still expires in 0x12b3. Next investigate feasibility scratch
 for CALLs after the last reachable CJMP. Check reverse reachability
