@@ -8,6 +8,13 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP161 (ab78e0ee8) omits unobserved terminal exits. GP148 child_bound
+14761 shared. GP149 source.json reaches 0x12b3 cost limit 20003 at
+index 12. Installed edge.json timed out there, matching the first 12
+rows. Recheck on a quiet host. Inspect service and native evidence
+required to reuse earlier 0x12d8 work. Declared gp161-dos conditional,
+strict blockers open. Check disk before more cells (875 MiB free).
+
 GP160 (738ae6a2d) projects authenticated REP comparison effects.
 GP148 child 14872 shared. GP149 edge.json reached index 12 at
 103367 shared, 20003 local, deadline flag after 17 rows. Fresh

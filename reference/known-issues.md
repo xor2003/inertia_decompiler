@@ -13073,3 +13073,8 @@ The installed run had its deadline flag set after 17 rows and no
 individual deadline refusal. No evidence for the last GP159 row in
 that run. Declared DENSW remains conditional. Scoped ty on both
 loop and feasibility modules retains 108 diagnostics (112 before).
+
+GP161 through 0x16a1 saves 601 shared units. Installed GP149 hit the
+deadline at index 12 before the local exhaustion in the source run.
+Fresh declared DENSW remains conditional. Rerun the installed probe
+under lower load. Disk space on /home fell below 1 GiB during this run.

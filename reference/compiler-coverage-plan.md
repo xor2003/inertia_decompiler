@@ -89,6 +89,41 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP161 Leave unobserved terminal exits unevaluated, 1 January 2027
+
+ab78e0ee8. The preliminary DENSW fixpoint walked 198 rows at 0x12a5
+for an exit that no predecessor meet could consume. Keep the actual
+block entry and omit an exit only at a final inert call with no
+successor in scope, no cut, a paired inert repeat verdict and no
+observable row. A backedge, additional call, unknown operation,
+branch or observable LOAD retains the transfer. The snapshot pass
+still independently checks withheld edges. Exact simulation remains
+mandatory. A recorded entry can now legitimately lack an exit.
+
+The 128-row sink fixture consulted the repeat hook before the fix.
+It now converges within 100 units. Backedge, LOAD reader, cut and
+declined no-op controls still require their consultations. Scoped
+lint passed. The same 108 ty diagnostics remain. 20 source, 237
+compiled and 20 installed tests passed. No full gates. Logs under
+.cache/agent-tool-output/cov-1224/gp161.
+
+GP149 source.json exit 1 without deadline. Through 0x16a1 shared work
+fell from GP160 83364 to 82763. At 0x12b3 index 12, 102766 shared,
+20003 local, 3049/3049/3049/3048/1. At 0x12b7 the proof reached
+call_boundary_unproven (669/669/669/668/1), and the shared limit
+was hit at the next 0x124e visit. Installed edge.json matched the
+first 12 rows except elapsed time, then expired at index 12 with
+15235 local, 97517 shared and 1927/1927/1927/1926/1. Exit 1. Do not
+claim the later source results for this installed run.
+
+Installed GP148 child.json exit 0 child_bound, 14872 to 14761 shared.
+Fresh declared gp161-dos passed full_program conditional (suite exit
+1). Both C bodies match GP160 byte for byte. The three dispatch calls
+still pass a word by value. DOS 255/255 and 16/16 dispatch inputs
+matched. RET 254, STORE 2 and BRANCH 1 all behavior_failed.
+No new strict run or promotion. Preserve independent verification
+of withheld edges in earlier branch blocks.
+
 ### GP160 Project the scalar REP comparison into known bits, 1 January 2027
 
 At the 0x12d8 scan, all.log shows known-bits repeat work following
