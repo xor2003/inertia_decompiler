@@ -13192,3 +13192,9 @@ returns census_missing. Total work reached 128369/128000 after the last
 successful census on one replay. Two later replays expired on time.
 Inspect both shared_work and census_deadline_expired in the managed
 report. The strict GP173 blockers persist.
+
+GP175 schedules the spill proof before 0x12b3, so the GP174 duplicate
+prefix is gone on this input. A standalone 0x12a2 preservation record
+uses 112375/128000. Managed replays expired during or before 0x12b3.
+Check prefix extension eligibility before drawing conclusions about
+whether the remaining 15625 units suffice. Strict DOS blockers persist.

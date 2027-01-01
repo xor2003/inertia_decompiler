@@ -89,6 +89,45 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP175 Early spill demand and independent receipt validation, 1 January 2027
+
+GP174 reached the unindexed 0x12a2 by failing a downstream census
+then repeating the same prefix. The GP149 managed worker can ask for
+a return earlier if a mandatory direct call lacks an exact boundary
+and the first decoded instruction saves a word in a fixed DS slot.
+The predicate shares the discovery operand check. It supplies neither
+a return nor a callee boundary. POP followed by HLT still lacks a
+record, and register, indirect and operand-size controls stay refused.
+
+Before retaining the first spill receipt, earlier scheduling alone
+reached the 0x12a2 census at 85358 shared units instead of 104035.
+The 0x1630 census succeeded at 104715 but the subsequent 0x12b3
+attempt exhausted shared work. Retain the first candidate by exact
+invocation and decoded call identity inside the traversal. Its scoped
+consumer still requires a separately charged rediscovery, validated
+seed, native bundle and projection. Mutated terminal bytes refuse.
+
+2ca149d24 passed 216 native tests in 122.81 s and 19 focused tests
+before and after installation. Scoped lint-iteration clean. Standalone
+ty reports 148 findings across the four modules, all in the existing
+preservation collector. No full quality or pipeline gate claimed.
+The combined source replay lost its output when /home filled. Verified
+and compressed two closed profiling logs (gp121/frames.gz and
+gp123/frames.gz). Only the installed runs below count for this replay.
+
+GP173 direct probe on GP141f DENSW.EXE returned the 0x1630 record in
+50.38 s at 112375/128000. The first managed attempt reached 0x12b3
+without a duplicate caller census but hit its deadline there (9566
+local, 121941 shared). Conditional full_program DOS matched 255/255.
+RET 254, STORE 2, BRANCH 1 all failed comparison as expected. All 16
+helper inputs matched. Helper and caller unchanged from GP174.
+The isolated retry reached 112375 shared and expired before the
+0x12b3 census (67.64 s elapsed). No managed success. Both suites
+exited 1, strict decompile_failed, terminal_jump_selector_window_unproved
+and call_preservation_unproved. No new function or strict acceptance.
+Evidence .cache/agent-tool-output/cov-1224/gp175 and .cache/gp175{,f}-dos.
+Observed 13:27:53 to 13:46:13 CET (18m20s including waits).
+
 ### GP174 Sparse write checks across the fetched code range, 1 January 2027
 
 GP149 managed DENSW stopped prefix selection after 0x129a and 0x129f.

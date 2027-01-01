@@ -8,6 +8,18 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP175 (2ca149d24) supersedes the GP174 demand order. Same GP149
+input and arguments below. The unindexed spill now requests proof
+before 0x12b3. The 0x12a2 record with 0x1630 domain costs 112375
+shared units leaving 15625. See .cache/agent-tool-output/cov-1224/gp175/
+{direct.log,edge.json,again.json}. The first managed run expired
+in the 0x12b3 census. Check the GP175 plan entry for the rerun.
+Next measure _select_prefix_extension_8616 for 0x12b3. Check whether
+the 0x12a2 terminal capture exists, its service consumption, whether
+the prefix is eligible and where the earliest actual refusal occurs.
+Keep native binding, call-entry equality and the independent spill replay.
+Prior GP121 and GP123 profiling logs are now frames.gz.
+
 GP174 (9323f73d5, b8af48b35). Run GP149 with the GP141f launch
 receipt and DENSW.EXE, 0x11a0 --boot-call 0x12b3 --boot-managed.
 The prior local exhaustion is gone. The first attempt now stops on
