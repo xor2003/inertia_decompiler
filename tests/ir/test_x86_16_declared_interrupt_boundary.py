@@ -40,6 +40,7 @@ from inertia.ir.real16_invocation_domain import (
     Real16InvocationAssumption8616,
     Real16InvocationDomain8616,
     Real16InvocationFailure8616,
+    observe_invocation_censuses_8616,
     prove_real16_invocation_domain_8616,
     real16_invocation_discharges_8616,
 )
@@ -906,7 +907,11 @@ def test_descending_service_loop_covers_every_handle_and_store(absent: int | Non
     site = native.MODULE_BASE + 11
     relation = declared_int21_device_info_service_8616(env, caller_addr=native.MODULE_BASE, callsite_addr=site)
     target = native.MODULE_BASE + len(code) - 4 if after else site
-    result = native._resize_premise(project, coverage, target, boot, (relation,))
+    with observe_invocation_censuses_8616() as observations:
+        result = native._resize_premise(project, coverage, target, boot, (relation,))
+    if after and absent is None:
+        # Five terminal JNS decisions should fit without five extra block replays.
+        assert observations[-1].local_work_units <= 2000
     if absent is not None:
         assert result.failure is Real16InvocationFailure8616.DEVICE_HANDLE_UNDECLARED
         assert not result.complete and not result.service_consumptions
@@ -927,3 +932,27 @@ def test_descending_service_loop_covers_every_handle_and_store(absent: int | Non
     else:
         assert "bx" not in lanes and "bl" not in lanes and "dx" not in lanes
         assert set(range(first_byte - 4, first_byte)) <= set(overlay.unknown)
+
+
+def test_service_loop_reuses_only_the_observed_transfer_to_a_reset_or_exit() -> None:
+    """Keep propagated bits for interior edges and reject mismatched observations."""
+    from inertia.ir.core import IRBlock, IRInstr
+    from inertia.ir.real16_invocation_domain import _PathState8616
+    from inertia.ir.real16_path_memory8616 import PathMemory8616
+    from inertia.ir.real16_service_loop8616 import ServiceLoop8616
+
+    loop = ServiceLoop8616(frozenset({10, 20, 30}), 10, 0, 10, 12, (30, 40))
+    entry = _PathState8616({}, PathMemory8616())
+    outgoing = _PathState8616({}, PathMemory8616())
+    block = IRBlock(30, (IRInstr("CJMP", None, (), addr=30),), successor_addrs=(10, 40))
+    assert loop._terminal_guard(replace(block, successor_addrs=(20, 40)), entry) is None
+    guard = loop._terminal_guard(block, entry)
+    assert guard is not None
+    guard.outgoing = outgoing
+    assert loop._observed_edge(block, guard, entry, outgoing) is None
+    for target in (10, 40):
+        guard.successor = target
+        assert loop._observed_edge(block, guard, entry, outgoing) == (target,)
+        assert loop._observed_edge(block, guard, entry, replace(outgoing)) is None
+        assert loop._observed_edge(block, guard, replace(entry), outgoing) is None
+        assert loop._observed_edge(replace(block), guard, entry, outgoing) is None

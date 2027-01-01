@@ -56,7 +56,10 @@ class ServiceLoop8616:
                 return failure
             block = blocks[address]
             before = len(ctx.service_consumptions)
-            transferred = domain._simulate_path_block_8616(ctx, artifact, block, exact, stop_after=None)
+            guard = self._terminal_guard(block, exact)
+            transferred = domain._simulate_path_block_8616(
+                ctx, artifact, block, exact, stop_after=None, preheader=guard,
+            )
             if isinstance(transferred, domain.Real16InvocationFailure8616):
                 return transferred
             if address == self.service_block:
@@ -66,13 +69,22 @@ class ServiceLoop8616:
                 bits = projected
                 successors = block.successor_addrs
             else:
-                bits, successors = _branch_successors(ctx, artifact, block, bits, None)
+                successors = self._observed_edge(block, guard, exact, transferred)
+                if successors is None:
+                    bits, successors = _branch_successors(ctx, artifact, block, bits, None)
             if len(successors) != 1 or (address, successors[0]) in excluded:
                 return domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
             previous = states.get(address)
             states[address] = transferred if previous is None else domain._meet_path_state_8616((previous, transferred))
             source = address
             exact, address = transferred, successors[0]
+        return self._publish_exit(exits, states, incoming, exact, source, address)
+
+    def _publish_exit(
+        self, exits: dict[int, domain._PathState8616], states: dict[int, domain._PathState8616],
+        incoming: domain._PathState8616, exact: domain._PathState8616, source: int, address: int,
+    ) -> domain.Real16InvocationFailure8616 | bool:
+        """Commit the visit summary only after the service and exit are proved."""
         if not self._accepts_exit(states, source, address):
             return domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
         self.entry = incoming
@@ -85,6 +97,29 @@ class ServiceLoop8616:
     def _accepts_exit(self, states: Mapping[int, domain._PathState8616], source: int, target: int) -> bool:
         """Require a visit to the interrupt and agreement with the sole in-scope exit."""
         return self.service_block in states and (self.outgoing is None or self.outgoing == (source, target))
+
+    def _terminal_guard(
+        self, block: IRBlock, entry: domain._PathState8616,
+    ) -> domain._PreheaderGuard8616 | None:
+        """Use scalar branch evidence only where neither exit needs propagated bits."""
+        if (block.addr == self.service_block or len(block.successor_addrs) != 2
+                or not block.instrs or block.instrs[-1].op != "CJMP"):
+            return None
+        if any(addr in self.members and addr != self.service_block for addr in block.successor_addrs):
+            return None
+        return domain._PreheaderGuard8616(block, entry)
+
+    def _observed_edge(
+        self, block: IRBlock, guard: domain._PreheaderGuard8616 | None,
+        entry: domain._PathState8616, outgoing: domain._PathState8616,
+    ) -> tuple[int] | None:
+        """Require this exact transfer and a proven reset or loop exit."""
+        if guard is None or guard.enters(block, entry, outgoing, self.service_block) is None:
+            return None
+        target = guard.successor
+        if target is None or (target != self.service_block and target in self.members):
+            return None
+        return (target,)
 
     def _return_bits(
         self, ctx: domain._PathCensusContext8616, block: IRBlock, before: int, state: domain._PathState8616,
