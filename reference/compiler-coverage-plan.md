@@ -89,6 +89,46 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP178 Recheck a tail resize with an earlier version query, 1 January 2027
+
+The joined MZ now has a native KvikDOS variant with its required
+PSP at 0x100 and a loader grant covering the arena. At 0x1107 it
+queries the DOS version. At 0x111a it shrinks the block to 0x40
+paragraphs. The first census proved both services and still failed
+the enrollment assertion in 6.20 s. The second mandatory call
+must see the same state under extension as on a fresh traversal.
+
+Allow explicit version and tail-resize pools. Bind the resize effect,
+current metadata, response and write owners. Match full typed receipts
+on every replay, including the architectural frame, register inputs,
+carry and complete MCB images. Reject DOSBox split-chain evidence.
+The fixture checks the initial and final MCB images and mutates
+each independently, then covers changed AX, carry, frame and foreign
+staged writes. Each mutation disables reuse. The ordinary traversal
+remains available. Compare call state, memory, edges and ordered
+receipts, with the same forced high savings advice as GP177.
+This does not enable automatic startup pools or measure a speedup.
+
+dadc7c51d. Source 15 passed (41.61 s), installed 15 passed
+(20.33 s). The combined build/test job terminated with exit 143.
+The complete compiled selection reran separately, 366 passed with
+one warning (279.69 s). The scoped lint and ty outputs match GP177
+after line normalization, 19 findings and 475 diagnostics respectively.
+No full gates. The GP149 automatic request still expired after the
+0x1630 census, 104715/128000 shared units (exit 1, census_missing).
+The last row has 1580 raw, normalized, classified and materialized
+facts each with zero fact failures. No work exhaustion recorded.
+
+DENSW on msc51-small passed conditional full_program, 255/255.
+Generated helper and caller were byte-identical to GP177 with all
+three scalar calls. All 16 dispatch inputs matched. RET 254,
+STORE 2 and BRANCH 1 gave behavior_failed. Strict decompile_failed,
+terminal_jump_selector_window_unproved and call_preservation_unproved.
+Both CLI exits were 1. No new acceptance. Evidence under
+.cache/agent-tool-output/cov-1224/gp178/ and .cache/gp178{,f}-dos/.
+
+14:43:04 to 15:07:11 CET, 24m07s wall including build and test waits.
+
 ### GP177 Recheck version-service receipts at a raw boot cut, 1 January 2027
 
 A joined MZ with two INT 21h version queries before a direct CALL

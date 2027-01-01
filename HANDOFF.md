@@ -8,6 +8,19 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP178 (dadc7c51d). The joined explicit version and KvikDOS tail
+resize fixture now passes with high savings advice, including MCB
+and staged-write controls. Source and installed 15 passed, native
+366 passed. GP149 still expires before a 0x12b3 row. No new cell.
+Next measure actual startup eligibility and cost at 0x129a and
+0x129f. RawBootCallRequest8616.construct currently passes an empty
+explicit pool. Check automatic service derivation, the native source
+key and savings decision before changing admission. Verify whether
+scratch crossings include suffix or nested services. Keep the exact
+ordered prefix, native identity and leaf-only checks. If no savings
+are possible, profile the nested replay instead. Evidence in
+.cache/agent-tool-output/cov-1224/gp178/ and .cache/gp178{,f}-dos/.
+
 GP177 (c687cb3f6). The GP176 joined version-service fixture now
 matches fresh traversal with forced high savings advice. Source and
 installed 8 passed, native selection 312 passed. No new accepted cell.

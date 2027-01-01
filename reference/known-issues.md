@@ -13215,3 +13215,14 @@ and nested call checks in real16_invocation_domain.py. Require fresh
 versus extended state equality and refusal of changed MCB evidence,
 then repeat GP149 and strict DENSW. See plan GP177 and
 .cache/agent-tool-output/cov-1224/gp177/{edge,again}.json.
+
+### GP178 Explicit KvikDOS resize replays, automatic boot still expires
+
+The GP177 MCB control now passes on an explicit service pair.
+RawBootCallRequest8616.construct derives automatic startup services
+without requesting capture. The managed worker expired after 0x1630
+with 104715 shared units spent. Measure native source eligibility,
+ordered scratch receipts and saved work before enabling capture.
+Keep DOSBox and nested effects outside this verified scope.
+Closure requires the unchanged managed probe and strict DENSW.
+See plan GP178 and .cache/agent-tool-output/cov-1224/gp178/edge.json.
