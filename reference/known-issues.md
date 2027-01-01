@@ -13198,3 +13198,9 @@ prefix is gone on this input. A standalone 0x12a2 preservation record
 uses 112375/128000. Managed replays expired during or before 0x12b3.
 Check prefix extension eligibility before drawing conclusions about
 whether the remaining 15625 units suffice. Strict DOS blockers persist.
+
+GP176 refuses undeclared enum members in native and canonical graph
+evidence. The small capture timing does not establish a managed speedup.
+DENSW managed replay expired after 0x12a2. A conditional DOS timeout
+passed on retry under unchanged limits, strict blockers unchanged.
+Earlier raw prefixes consumed DOS services and had no reusable capture.

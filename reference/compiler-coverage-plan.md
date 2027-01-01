@@ -89,6 +89,44 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP176 Native graph capture and malformed enum evidence, 1 January 2027
+
+The GP149 source observation expired before 0x12a2. Earlier 0x129a
+and 0x129f captures were disabled and already contained 2 and 10
+service consumptions. Raw boot construction does not opt into optional
+capture. Enabling capture alone cannot satisfy the service-free contract.
+Keep the service receipts and existing eligibility rules.
+
+Native CPU sampling of the managed command (5060 stacks in frames)
+attributed 562 first IR frames to the source graph enum reader.
+A same-type undeclared MemSpace object with the same name and wire
+value passed canonicalization. Bind the public string atom to the
+actual declared member and verify the live payload on every read.
+Neither graph nor caller identity is cached. Both canonical serialization
+and immutable native evidence now refuse the lookalike.
+
+The regression failed before the change and passed after it. Scoped
+lint and ty passed. Final source and verified Cython each passed the
+same 144 tests. An earlier broad 371-test run used interpreted source.
+Use tools/dev/build_cython_source_graph.py and explicitly select
+INERTIA_SOURCE_GRAPH_BACKEND=cython to verify the active extension.
+The ordinary in-tree extension alone did not select that backend.
+
+Final paired CPU measurement used 20 alternating pairs of 12 captures
+of 80 rich blocks, baseline e3ec4cf8e4d6c2b5ceec vs 745e32ea121d40de51b7
+with equal detached content. Median paired ratio 0.9565 (finalpair).
+This is a microbenchmark only. Installed native 144 passed in 9.65 s.
+The installed GP149 managed run still expired after 0x12a2 (50.55 s,
+88056 shared units, census_missing). No end-to-end speed claim.
+First conditional DOS run timed out. The unchanged retry matched
+255/255, helper 16/16, RET 254, STORE 2 and BRANCH 1 all detected.
+Both generated functions were byte identical to GP175 with three scalar
+calls. Suite rc=1 even for the conditional pass. Strict rc=1 remains
+decompile_failed with terminal_jump_selector_window_unproved and
+call_preservation_unproved. No strict function, cell or full gate claimed.
+Evidence .cache/agent-tool-output/cov-1224/gp176 and .cache/gp176{,f,r}-dos.
+Observed 13:46:43 to 14:10:34 CET (23m51s including waits and overlapping tests).
+
 ### GP175 Early spill demand and independent receipt validation, 1 January 2027
 
 GP174 reached the unindexed 0x12a2 by failing a downstream census

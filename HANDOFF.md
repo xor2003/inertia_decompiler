@@ -8,6 +8,21 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP176 (7cb66dd96). The first two GP149 calls had capture disabled
+and recorded 2 and 10 service consumptions. The managed worker still expires.
+Next isolate the service-bearing raw prefix on a small joined caller
+with a deterministic service and two mandatory calls. Compare a fresh
+second census with a continuation under the identical boot and exact
+call state. Test refusal after changed service input, receipt order,
+caller bytes or write evidence before extending eligibility.
+Inspect _prefix_inputs_equal_8616, _retain_prefix_census_8616 and
+_prefix_enrolled_current_8616 in real16_invocation_domain.py.
+Do not drop service evidence. The GP175 15625 remaining shared
+budget still needs measurement at 0x12b3.
+Graph builds require tools/dev/build_cython_source_graph.py and explicit
+INERTIA_SOURCE_GRAPH_BACKEND=cython for a verified native check.
+Evidence .cache/agent-tool-output/cov-1224/gp176/.
+
 GP175 (2ca149d24) supersedes the GP174 demand order. Same GP149
 input and arguments below. The unindexed spill now requests proof
 before 0x12b3. The 0x12a2 record with 0x1630 domain costs 112375
