@@ -69,6 +69,15 @@ recorded ``v1`` binding digest fails replay and must refuse.
 
 _E = TypeVar("_E", bound=Enum)
 
+# The wire format admits only the declared string members. Retaining the
+# member also prevents identity reuse. No IR graph is held in this table.
+_ENUM_ATOMS_8616: dict[int, tuple[Enum, str]] = {
+    id(member): (member, member.value)
+    for kind in (MemSpace, AddressStatus, SegmentOrigin, IRCallOutputShape8616)
+    for member in kind
+    if type(member.value) is str
+}
+
 
 class SourceGraphSerializationError8616(TypeError):
     """The owned IR surface holds a value the canonical form cannot encode.
@@ -529,10 +538,10 @@ class _SourceGraphEncoder8616:
         """Require an exact member of one owned enum; emit its value."""
         if type(value) is not kind:
             _fail(owner, field_name, value, kind.__name__)
-        result: object = value.value
-        if type(result) is not str:
-            _fail(owner, field_name, result, "str enum value")
-        return result
+        atom: tuple[Enum, str] | None = _ENUM_ATOMS_8616.get(id(value))
+        if atom is None or atom[0] is not value or value._value_ is not atom[1]:
+            _fail(owner, field_name, value, "declared str enum member")
+        return atom[1]
 
     # --- owned node dispatch ------------------------------------------------
 

@@ -1032,3 +1032,19 @@ def test_prepared_instruction_graph_uses_only_ready_records(monkeypatch) -> None
     prepared.prepare(blocks)
     assert [prepared.block(block) for block in blocks] == expected
     assert prepared.records == lazy.records
+
+
+def test_undeclared_enum_member_cannot_alias_canonical_graph() -> None:
+    """A reconstructed enum lookalike must not serialize as an owned storage space."""
+    from inertia.ir.source_graph_binding import capture_immutable_source_graph_facts_8616
+
+    blocks = _rich_blocks()
+    impostor = object.__new__(MemSpace)
+    object.__setattr__(impostor, "_name_", MemSpace.DS.name)
+    object.__setattr__(impostor, "_value_", MemSpace.DS.value)
+    value = blocks[0].instrs[0].args[1]
+    assert isinstance(value, IRValue) and value.space is MemSpace.DS
+    object.__setattr__(value, "space", impostor)
+    for encode in (canonical_source_graph_8616, capture_immutable_source_graph_facts_8616):
+        with pytest.raises(SourceGraphSerializationError8616, match=r"IRValue\.space"):
+            encode(0x100, blocks)
