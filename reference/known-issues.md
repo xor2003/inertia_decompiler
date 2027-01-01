@@ -13041,3 +13041,8 @@ LOOP cannot repeat. Complete bounded visit preflight now handles that
 component. The GP153 count-one failure and independent DEC/JNZ control
 pass with exact register and memory checks. Negative controls remain
 in test_x86_16_declared_resize_boundary.py. LONGSHFT is still open.
+
+GP155 supersedes the GP150 managed stopping location. The first local
+refusal now occurs during callee simulation at the 0x129f crossing.
+The GP155 installed trace rules out a deadline as the first cause.
+Both strict DENSW refusals remain open.

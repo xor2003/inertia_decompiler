@@ -8,6 +8,12 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP155 (bfc65b232) excludes already owned guard bodies. Rerun GP149.
+See gp155/installed.json at index 13, 0x12b3 crossing 0x129f. Local
+work exhausted at 20003 after 3048 materialized facts. Profile loop
+visits inside 0x1634 (gp155/cost.log). Declared DENSW matched DOS
+and all controls. Strict still refuses 0x1110 and 0x11a0.
+
 GP154 (f14ea3ac1) closes the GP153 count-one string copy. All 141
 selected tests passed, plus 11 installed controls. Fresh strict
 BITNBR passed unconditionally in gp154b-dos with three mutations

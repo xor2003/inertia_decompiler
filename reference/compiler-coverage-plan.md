@@ -89,6 +89,33 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP155 Avoid rediscovering owned loop bodies, 1 January 2027
+
+bfc65b232. The ordinary loop independence check already rejects
+overlapping bodies and entry predecessors inside a different loop.
+Keep all incoming and outgoing edges but apply these exclusions
+before reading candidate bodies. The final independence check stays.
+A wider reserved header increased discovery work from 18 to 81 units
+before and costs the same as the short header after. Neighbors with
+shared exterior inputs or destinations still qualify. Native selection
+146 passed, installed 17 passed. Scoped lint and ty clean. No full gates.
+
+GP149 managed DENSW, gp155/edge.json versus gp155/installed.json.
+Through 0x16a1 shared work fell from 93476 to 90372. First exhaustion
+remains index 13, 0x12b3 at 0x129f. Local work stopped at 20003
+and shared at 110375. This is the observed stopping point, not a
+measurement of total required work. Both runs materialized 3048 facts
+there. Exit 1, no deadline expiry. The earlier gp155/cost.log trace
+places the refusal in loop replay during the 0x1634 callee simulation.
+Profile its individual visits before changing replay or proof limits.
+
+Declared gp155-dos passed full_program conditional. Identical C to
+GP150, DOS 255/255 and 16/16 dispatch inputs equal. RET, STORE and
+BRANCH returned 254, 2 and 1 with behavior_failed. Strict gp155f-dos
+failed decompilation with terminal_jump_selector_window_unproved at
+0x1110 and call_preservation_unproved at 0x11a0. Both suites exited 1.
+No new matrix credit.
+
 ### GP154 Prove single-block store loops after outer-edge pruning, 1 January 2027
 
 f14ea3ac1. When CX is one, feasibility excludes the outer LOOP
