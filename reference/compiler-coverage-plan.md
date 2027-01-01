@@ -89,6 +89,34 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP150 Defer branch-local call proofs until needed, 1 January 2027
+
+471743a89. After binding mandatory nested returns, try the complete
+return census with those records alone. If that cannot prove the
+return, seek branch-local call proofs and retry only with additional
+evidence under the same limits. Skipping a branch to a non-returning
+callee needs no closure. Taking it still refuses. A live RET control
+still proves. Before the change the skipped-call test observed an
+unnecessary closure. All three passed after, including on the installed
+extension. The native selection passed 121 tests. Scoped lint passed
+and ty retained eight baseline diagnostics. No full gates.
+
+Repeat the GP148 and GP149 probes with the same GP141f receipt. Logs
+are under .cache/agent-tool-output/cov-1224/gp150. In installed.json
+the return proved at 40697 shared units, down from 92560. In edge.json
+the managed caller passes 0x129f. The first exhaustion is index 13,
+callsite 0x12b3 with refusal instruction 0x166e. Local work is 20054
+of 20000, shared work 115691 of 128000. Later shared work also exceeds
+the limit and the deadline expires. Exit 1, census_missing. Inspect
+the local call crossing first. No timing conclusions under load.
+
+Fresh GP150 declared DENSW passed full_program conditional, suite
+exit 1. DDENS01.C matched GP147 byte for byte. DOS matched 255/255,
+dispatch 16/16, and RET, STORE and BRANCH produced 254, 2 and 1
+with behavior_failed. Strict gp150f-dos exited 1, decompile_failed.
+0x1110 still lacks selector-window evidence and 0x11a0 now reports
+call_preservation_unproved. No new matrix credit. Quiet timing pending.
+
 ### GP149 Trace managed startup intake through the next call, 1 January 2027
 
 Use the GP148 probe input and replace the address and options with

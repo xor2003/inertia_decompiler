@@ -8,6 +8,15 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP150 (471743a89) defers branch-local closure until a complete return
+proof without it fails. GP148 return work fell to 40697 from 92560.
+GP149 managed intake now passes 0x129f. Inspect gp150/edge.json row
+13 at 0x12b3, refusal instruction 0x166e. Local work 20054/20000
+precedes shared exhaustion. Keep both budgets. Fresh declared DENSW
+matched DOS 255/255 and dispatch 16/16 with all mutations detected.
+Strict gp150f-dos still fails 0x1110 and 0x11a0. Both suite exits 1.
+Timing under load remains unqualified. See GP150 in the plan.
+
 GP149 adds a managed probe for the caller after GP148. Use GP141f
 DENSW with 0x11a0 --boot-call 0x12b3 --boot-managed. In gp149/deadline.json
 the second 0x12b3 attempt reached 0x129f after crossing 0x129a. The

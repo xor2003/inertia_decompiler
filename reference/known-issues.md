@@ -13004,3 +13004,11 @@ The second attempt to reach 0x12b3 crosses 0x129a and stops at 0x129f.
 The subsequent 0x129f census expired under load. Check the GP149
 managed probe and both GP148 cells on a quiet host. No semantic
 verdict for 0x129f follows from the deadline.
+
+### GP150 DENSW caller exceeds local census work
+
+Managed intake now passes 0x129f. The first resource refusal in
+gp150/edge.json is local at 0x12b3, instruction 0x166e, before
+the later shared and deadline failures. Inspect the crossing with
+its two preceding records. Strict gp150f-dos reports missing selector
+evidence at 0x1110 and unproved call preservation at 0x11a0.
