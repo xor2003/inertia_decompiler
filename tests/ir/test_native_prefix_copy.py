@@ -486,3 +486,30 @@ def test_terminal_growth_retains_unpublished_blocks_from_owned_clone(native_worl
         assert later and later.prefix_rows == ((tail, tail),)
         assert later.blocks[head].instrs[0].addr == head
         assert hits == [True]
+
+
+def test_warm_callee_keeps_unpublished_blocks_private(native_world, monkeypatch):
+    """A warm nonterminal selection needs only its publication copy, even on first use."""
+    project, boundary = native_world
+    head = boundary.addr
+    copies = []
+    original = cache.deepcopy
+
+    def observe(value, memo=None):
+        if isinstance(value, dict):
+            copies.append(set(value))
+        return original(value, memo)
+
+    monkeypatch.setattr(cache, "deepcopy", observe)
+    with cache.native_import_request_8616():
+        cold = vex._census_raw_native_blocks_8616(project, boundary)
+        assert cold
+        copies.clear()
+        first = _select(project, boundary, frozenset({head}), census_rows={})
+        assert first and set(first.blocks) == {head}
+        assert copies == [{head}]
+        object.__setattr__(first.blocks[head].instrs[0], "addr", -1)
+        full = _select(project, boundary, census_rows={})
+        assert full and len(full.blocks) == 2
+        assert full.blocks[head].instrs[0].addr == head
+        assert copies == [{head}, set(full.blocks)]

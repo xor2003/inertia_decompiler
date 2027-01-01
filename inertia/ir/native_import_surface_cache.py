@@ -319,10 +319,10 @@ def _fetch_inventory_8616(
     project: object,
     boundary: ExactFunctionRangeBoundary8616,
     fetch: Callable[[object, object], tuple[IRBlock, ...] | None],
-    growing_terminal: cython.bint,
+    can_retain_clone: cython.bint,
 ) -> tuple[tuple[IRBlock, ...] | None, bool]:
-    """Ask the import owner for clone provenance only on terminal growth."""
-    if growing_terminal:
+    """Request clone provenance for callee imports and terminal growth."""
+    if can_retain_clone:
         from .vex_import import _fetch_terminal_census_rows_8616
 
         return _fetch_terminal_census_rows_8616(project, boundary, fetch)
@@ -368,7 +368,7 @@ def _request_native_census_blocks_8616(
     path state, manifest, or store verdict. All returned rows are detached;
     deliberate mutation of a returned frozen node cannot poison later reuse.
 
-    A canonical full clone from a warm terminal fetch becomes the private
+    A canonical warm clone for a callee or growing terminal becomes the private
     inventory. Other growth under a freshly checked source key reuses the
     retained projection's already-private full blocks; only new, missing or
     widened rows are freshly detached, and ``work_units`` charges the copying
@@ -412,7 +412,7 @@ def _request_native_census_blocks_8616(
     if (projection is None or operator.ne(projection.key, before[0])
             or not _projection_covers_8616(projection, selected_blocks, terminal)):
         rows, detached_hit = _fetch_inventory_8616(
-            project, boundary, fetch, terminal is not None and census_rows is not None and projection is not None,
+            project, boundary, fetch, census_rows is not None and (terminal is None or projection is not None),
         )
         if rows is None or direct_evidence_deadline_expired_8616(project):
             return None
