@@ -7459,6 +7459,32 @@ def _feasibility_protected_union_8616(
     return tuple(merged)
 
 
+def _sparse_writes_clear_manifest_8616(
+    ctx: _PathCensusContext8616, memory: PathMemory8616, envelope: tuple[int, int] | None,
+) -> bool:
+    """Prove separation for small canonical ledgers straddling the fetched code.
+
+    The charged envelope producer has already checked the exact ledger roots
+    and keys for this size class. Any interior address still needs the exact
+    interval union, including possible gaps between instructions.
+    """
+    manifest = ctx.manifest
+    if (envelope is None or type(manifest) is not FetchedCodeSpans8616
+            or 2 * (len(memory.known) + len(memory.unknown)) >= len(manifest)):
+        return False
+    ctx.work_units += 1
+    if _census_resource_failure_8616(ctx) is not None:
+        return False
+    if manifest.disjoint(envelope):
+        return True
+    for written in iter((memory.known, memory.unknown)):
+        for address in iter(written):
+            ctx.work_units += 1
+            if _census_resource_failure_8616(ctx) is not None or not manifest.disjoint((address, address + 1)):
+                return False
+    return True
+
+
 @cython.ccall
 def _feasibility_code_unmodified_8616(
     ctx: _PathCensusContext8616, memory: PathMemory8616,
@@ -7495,6 +7521,8 @@ def _feasibility_code_unmodified_8616(
     )
     if _census_resource_failure_8616(ctx) is not None:
         return False
+    if caller_range is None and _sparse_writes_clear_manifest_8616(ctx, memory, disjoint_outside):
+        return True
     spans = _feasibility_protected_union_8616(
         ctx, caller_range=caller_range, disjoint_outside=disjoint_outside,
     )

@@ -103,3 +103,34 @@ def test_total_work_reduces_duplicate_native_spans() -> None:
         assert owner._feasibility_code_unmodified_8616(ctx, owner.PathMemory8616())
     # 183 input insertions + 3 unique merges; the clean overlay needs no queries.
     assert ctx.work_units == 186
+
+
+@pytest.mark.parametrize("inside", [None, "known", "unknown", "gap"])
+def test_sparse_writes_straddling_code(inside: str | None) -> None:
+    """Check both ledgers cheaply outside code and resolve interior holes exactly."""
+    spans = [(1000 + 3 * i, 2) for i in range(200)]
+    ctx = _ctx(spans)
+    ctx.manifest = owner.FetchedCodeSpans8616(spans)
+    known = {0: 1, 2000: 2}
+    unknown = {999, 1600}
+    if inside == "known":
+        known[1000] = 3
+    if inside == "unknown":
+        unknown.add(1598)
+    if inside == "gap":
+        unknown.add(1002)
+    with segment_call_dependency_traversal_scope_8616():
+        memory = owner.PathMemory8616(known, unknown)
+        assert owner._feasibility_code_unmodified_8616(ctx, memory) is (inside in (None, "gap"))
+    if inside is None:
+        assert len(known) + len(unknown) <= ctx.work_units < len(spans)
+
+
+def test_sparse_write_exhaustion_refuses() -> None:
+    """The second ledger walk must fit the same budget as the first."""
+    ctx = _ctx([], limit=5)
+    ctx.manifest = owner.FetchedCodeSpans8616((100 + i, 1) for i in range(20))
+    with segment_call_dependency_traversal_scope_8616():
+        memory = owner.PathMemory8616({0: 1, 130: 2}, {140})
+        assert not owner._feasibility_code_unmodified_8616(ctx, memory)
+        assert ctx.work_units > ctx.work_limit
