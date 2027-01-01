@@ -245,3 +245,44 @@ def test_scalar_repeat_projection_preserves_bits_without_a_second_row_walk(opcod
     ctx.work_limit = ctx.work_units + 2
     _, successors = _branch_successors(ctx, None, block, entry, effect)
     assert not successors and ctx.work_units > ctx.work_limit
+
+
+@pytest.mark.parametrize("control", ["whole", "prefix", "replacement", "changed", "cold", "bytes"])
+def test_comparison_charges_only_the_exact_full_block_binding(tmp_path, control):
+    """Only the current native pair at an unrestricted cutoff saves the row walk."""
+    from copy import deepcopy
+
+    from inertia.ir import real16_invocation_domain as domain
+    from inertia.ir.real16_comparison_loop8616 import _read_only_member
+    from tests.ir.test_callee_local_feasibility import SHARED, world
+
+    ctx, _ = world(tmp_path, SHARED)
+    setup = bytes.fromhex("b80001 8ed8 8ec0 be0002 bf0002 b90200 31c0 fc")
+    encoded = bytes.fromhex("f3a6")
+    caller = setup + encoded + bytes.fromhex("e80100 c3")
+    project, _, coverage = native._world(native._boot(caller), len(caller))
+    artifact = coverage.artifact
+    block = next(b for b in artifact.blocks if b.addr == native.MODULE_BASE + len(setup))
+    twin = deepcopy(block)
+    ctx.project = project
+
+    ctx.machine_bytes[block.addr] = encoded
+    if control != "cold":
+        assert _read_only_member(ctx, block, block.addr)
+    cutoff = block.instrs[0].addr if control == "prefix" else None
+    assert domain._ctx_bound_native_block_8616(ctx, twin, block, cutoff)
+    if control == "replacement":
+        twin = deepcopy(twin)
+    if control == "changed":
+        twin = replace(twin, instrs=twin.instrs[:-1])
+    ctx.native_blocks[artifact.function_addr] = {block.addr: twin}
+    if control == "bytes":
+        assert domain._bound_repeated_comparison_8616(ctx, artifact, block, b"\xf3\x66\xa7") is None
+        return
+    before = ctx.work_units
+    result = domain._bound_repeated_comparison_8616(ctx, artifact, block, encoded)
+    if control == "changed":
+        assert result is domain.Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
+    else:
+        assert isinstance(result, RepeatedComparison8616)
+    assert ctx.work_units - before == (1 if control == "whole" else 1 + len(block.instrs))

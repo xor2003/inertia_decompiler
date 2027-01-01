@@ -211,6 +211,9 @@ def _read_only_member(ctx: domain._PathCensusContext8616, block: IRBlock, stop: 
         encoded = ctx.machine_bytes.get(block.addr, b"")
         if not repeated_comparison_encoding_8616(encoded) or not domain.repeated_store_candidate_shape_8616(block, encoded):
             return False
+        # This charged walk proves only the frozen block's repeat shape.
+        # Execution still decodes the current bytes and binds the native twin.
+        ctx.comparison_shapes[id(block), encoded] = block
     return all(
         row.addr is not None and row.addr in ctx.machine_bytes and row.op not in ("STORE", "CALL", "RET")
         and (block.addr != ctx.stop_block_addr or row.addr <= stop)

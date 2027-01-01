@@ -1660,7 +1660,7 @@ class _PathCensusContext8616:
     binding_verdicts: dict[tuple[int, int, object], _NativeBlockVerdict8616] = field(default_factory=dict)
     census_rows: dict[int, tuple[object, dict[int, IRBlock]]] = field(default_factory=dict, repr=False)
     # Strong references retain the exact native and scalar blocks whose REP shape matched.
-    comparison_bindings: dict[tuple[int, bytes], tuple[object, IRBlock]] = field(default_factory=dict)
+    comparison_shapes: dict[tuple[int, bytes], IRBlock] = field(default_factory=dict)
     # Identity-keyed consumed CALL boundaries: the boundary proof and its
     # preserved-register projection depend only on the exact artifact/block/
     # instruction objects and this ctx's consuming scope — never on the
@@ -6613,8 +6613,8 @@ def _bound_repeated_comparison_8616(
 ) -> RepeatedComparison8616 | Real16InvocationFailure8616 | None:
     """Recheck the current machine fetch and reuse only an identical native IR binding."""
     key = (id(block), encoded)
-    previous = ctx.comparison_bindings.get(key)
-    if previous is None and not repeated_store_candidate_shape_8616(block, encoded):
+    shape_bound = ctx.comparison_shapes.get(key) is block
+    if not shape_bound and not repeated_store_candidate_shape_8616(block, encoded):
         return None
     instruction = decoded_repeated_comparison_8616(ctx.project, block.addr, encoded)
     if instruction is None:
@@ -6622,13 +6622,16 @@ def _bound_repeated_comparison_8616(
     native, failure = _repeated_store_native_8616(ctx, artifact, block)
     if failure is not None:
         return failure
-    if previous is not None and previous[0] is native:
+    # Shape and complete native binding are independent. Either missing
+    # witness requires a row walk. A prefix verdict cannot bind a repeat.
+    prior = ctx.binding_verdicts.get((id(native), id(block), None))
+    if shape_bound and prior is not None and prior.bound:
         ctx.work_units += 1
     else:
         ctx.work_units += len(block.instrs) + 1
         if not _ctx_bound_native_block_8616(ctx, native, block, None):
             return Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
-        ctx.comparison_bindings[key] = (native, block)
+        ctx.comparison_shapes[key] = block
     return instruction
 
 
