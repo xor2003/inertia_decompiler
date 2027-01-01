@@ -55,12 +55,12 @@ PREFIX_CALL = 0x1020
 PREFIX_CALLEE = 0x1040
 
 
-def _mz(image: bytes) -> bytes:
+def _mz(image: bytes, *, maxalloc: int = 0x20) -> bytes:
     """Build a source-bound MZ with an initialized stack disjoint from code."""
     header = bytearray(32)
     header[:2] = b"MZ"
     values = {2: (32 + len(image)) % 512, 4: (32 + len(image) + 511) // 512,
-              8: 2, 10: 0x10, 12: 0x20, 14: 0x10, 16: 0x100, 24: 0x1c}
+              8: 2, 10: 0x10, 12: maxalloc, 14: 0x10, 16: 0x100, 24: 0x1c}
     for offset, value in values.items():
         header[offset:offset + 2] = value.to_bytes(2, "little")
     return bytes(header) + image
@@ -73,7 +73,7 @@ def _recompute(boot: object) -> object:
 
 def _prefix_world(
     *, second_call: bool = False, returns: bool = True, nested: bool = False, joined: bool = False,
-    callee_code: bytes | None = None, services: bool = False,
+    callee_code: bytes | None = None, services: bool = False, resize: bool = False,
 ) -> tuple:
     """Retain genuine bytes, frontend census and raw native IR.
 
@@ -90,13 +90,17 @@ def _prefix_world(
         image[:6] = bytes.fromhex("7402 eb00 eb1a")
     if services:
         image[:16] = bytes.fromhex("7402 eb00 b80030 cd21 b80030 cd21 eb10")
+    if resize:
+        image[9:16] = bytes.fromhex("eb09 9090909090")
+        image[0x14:0x20] = bytes.fromhex("b8004a bb4000 cd21 eb02 9090")
     image[0x10:0x14] = bytes.fromhex("e86d00c3")
     prefix = bytes.fromhex("e81d00 e81a00 ebe8" if second_call else "e81d00 ebeb")
     image[0x20:0x20 + len(prefix)] = prefix
-    head_end = PREFIX_CALL + len(prefix)
+    base = 0x1100 if resize else HEAD
+    head_end = base + 0x20 + len(prefix)
     image[0x40] = 0xC3 if returns else 0xF4
     if not returns:
-        # A resumed HLT must not fall through the padding into the unrelated RET at 0x1080.
+        # A resumed HLT must not fall through the padding into the unrelated RET at base + 0x80.
         image[0x41:0x43] = bytes.fromhex("ebfd")
     if nested:
         image[0x40:0x45] = bytes.fromhex("90e83c00c3")
@@ -116,13 +120,17 @@ def _prefix_world(
         from tests.ir.test_x86_16_declared_interrupt_boundary import _environment
 
         environment = replace(_environment(), psp_segment=0xF0, allocation=bytes(0x300))
+    if resize:
+        from tests.ir.test_x86_16_declared_resize_boundary import _environment as resize_environment
+
+        environment = resize_environment()
     boot = program_from_mz_bytes(
-        _mz(bytes(image)),
+        _mz(bytes(image), maxalloc=0xFFFF if resize else 0x20),
         environment,
         code_ranges=(
-            LinearRange(HEAD, head_end - HEAD),
-            LinearRange(0x1040, len(callee_code) if callee_code else (5 if nested else 1)),
-            LinearRange(0x1080, 1),
+            LinearRange(base, head_end - base),
+            LinearRange(base + 0x40, len(callee_code) if callee_code else (5 if nested else 1)),
+            LinearRange(base + 0x80, 1),
         ),
     )
     arch = Arch86_16()
@@ -132,12 +140,12 @@ def _prefix_world(
         main_opts={
             "backend": "blob",
             "arch": arch,
-            "base_addr": 0x1000,
-            "entry_point": 0x1000,
+            "base_addr": base,
+            "entry_point": base,
         },
         auto_load_libs=False,
     )
-    boundary = exact_function_range_boundary_8616(project, HEAD, head_end)
+    boundary = exact_function_range_boundary_8616(project, base, head_end)
     assert boundary is not None
     raw = real16_native_census_import_8616(project, boundary)
     assert raw is not None
@@ -152,7 +160,7 @@ def _resolver(project: object):
 
 
 def _install(
-    monkeypatch: pytest.MonkeyPatch, project: object, boundary: object, boot: object,
+    monkeypatch: pytest.MonkeyPatch, project: object, boundary: object, boot: object, *, base: int = HEAD,
 ) -> owner.Real16InvocationSource8616:
     """Install the typed source and bind the exact boot-boundary seam."""
     index = build_boundary_direct_callsite_index_8616(
@@ -165,7 +173,7 @@ def _install(
         owner,
         "_exact_boundary_for_8616",
         lambda current, head: boundary
-        if current is project and head == HEAD
+        if current is project and head == base
         else original(current, head),
     )
     return source
@@ -1025,7 +1033,18 @@ def test_unindexed_spill_demand_is_only_a_request(monkeypatch, code, scheduled):
     ("input", True), ("bytes", True), ("ledger", True), ("frame", True),
 ])
 def test_joined_service_prefix(monkeypatch, mutation, chained):
-    """Record two declared version requests in native order before a mandatory CALL."""
+    """Reuse unchanged version evidence only across a proven continuation."""
+    _check_service_prefix(monkeypatch, mutation, chained, resize=False)
+
+
+@pytest.mark.parametrize("mutation", [None, "metadata_before", "metadata_after", "request_ax", "carry", "frame_linear", "dosbox_writes"])
+def test_resize_service_prefix(monkeypatch, mutation):
+    """Prove a version query followed by an INT 21h resize only with exact MCB evidence."""
+    _check_service_prefix(monkeypatch, mutation, True, resize=True)
+
+
+def _check_service_prefix(monkeypatch, mutation, chained, *, resize):
+    """Record two declared service requests in native order before a mandatory CALL."""
     from inertia.ir import real16_invocation_domain as census
     from inertia.ir.native_import_surface_cache import native_import_request_8616
     from inertia.ir.real16_boot_entry_link import RawBootEntrySurface8616
@@ -1033,45 +1052,46 @@ def test_joined_service_prefix(monkeypatch, mutation, chained):
     from tests.ir.test_real16_prefix_capture_core import _install_high_capture_advice
     from tools.dosunit.runtime.real16_declared_invocation8616 import declared_int21_version_service_8616
 
-    project, boundary, body, boot = _prefix_world(joined=True, services=True, second_call=chained)
+    base = 0x1100 if resize else HEAD
+    prior_call = base + 0x20
+    project, boundary, body, boot = _prefix_world(joined=True, services=True, resize=resize, second_call=chained)
     services = tuple(declared_int21_version_service_8616(
-        boot.environment, caller_addr=HEAD, callsite_addr=HEAD + offset,
+        boot.environment, caller_addr=base, callsite_addr=base + offset,
     ) for offset in (7, 12))
+    if resize:
+        from tools.dosunit.runtime.real16_declared_invocation8616 import declared_int21_resize_service_8616
+
+        services = (services[0], declared_int21_resize_service_8616(
+            boot.environment, caller_addr=base, callsite_addr=base + 0x1A,
+        ))
     _install_high_capture_advice(monkeypatch)
-    source = replace(_install(monkeypatch, project, boundary, boot), declared_services=services)
+    source = replace(_install(monkeypatch, project, boundary, boot, base=base), declared_services=services)
     owner.install_real16_invocation_source_8616(project, source)
     records = owner.collect_entry_domain_call_preservations_8616(
-        project, body, boundary, direct_target_resolver=_resolver(project), selected_callsites=frozenset((PREFIX_CALL,)),
+        project, body, boundary, direct_target_resolver=_resolver(project), selected_callsites=frozenset((prior_call,)),
     )
     assert len(records) == 1 and records[0].failure is None
     with native_import_request_8616(), segment_call_dependency_traversal_scope_8616() as traversal:
         domain = census.prove_real16_raw_boot_invocation_domain_8616(
-            project, RawBootEntrySurface8616(body, boundary), PREFIX_CALL,
+            project, RawBootEntrySurface8616(body, boundary), prior_call,
             boot=boot, boot_recompute=_recompute, declared_services=services,
         )
         assert domain.complete, domain.failure
-        assert tuple(r.callsite_addr for r in domain.service_consumptions) == (HEAD + 7, HEAD + 12)
+        assert tuple(r.callsite_addr for r in domain.service_consumptions) == (base + 7, base + (0x1A if resize else 12))
+        if resize:
+            from tests.ir.test_x86_16_declared_resize_boundary import _mcb
+
+            assert domain.service_consumptions[1].metadata_before == _mcb()
+            assert domain.service_consumptions[1].metadata_after == _mcb(size=0x40)
         assert id(domain) in traversal.invocation_prefixes
         data = traversal.invocation_prefixes[id(domain)]
         object.__setattr__(data, "simulation_work", 100000)
-        if mutation == "receipts":
-            data.context.service_consumptions.reverse()
-        elif mutation == "frame":
-            original = data.context.service_consumptions[0]
-            data.context.service_consumptions[0] = replace(original, frame_linear=original.frame_linear + 2)
-        elif mutation == "stores":
-            data.context.checked_stores += 1
-        elif mutation == "input":
-            services = (replace(services[0], answer_ax=1), services[1])
-        elif mutation == "bytes":
-            project.loader.memory.store(HEAD + 5, b"\x01")
-        elif mutation == "ledger":
-            data.context.callsite_memory.apply_write(0x1110, 1, b"*")
+        services = _vary_prefix_evidence(project, data, services, mutation, resize)
         surface = RawBootEntrySurface8616(body, boundary)
 
         def run():
             return census.prove_real16_raw_boot_invocation_domain_8616(
-                project, surface, PREFIX_CALL + 3 if chained else CALLSITE,
+                project, surface, prior_call + 3 if chained else CALLSITE,
                 boot=boot, boot_recompute=_recompute, declared_services=services, entry_call_preservations=records,
             )
 
@@ -1088,3 +1108,32 @@ def test_joined_service_prefix(monkeypatch, mutation, chained):
         assert later.callsite_memory == fresh.callsite_memory
         assert later.callsite_call_state == fresh.callsite_call_state
         assert later.infeasible_edges == fresh.infeasible_edges
+
+
+def _vary_prefix_evidence(project, data, services, mutation, resize):
+    """Change one retained fact or live input before the next census."""
+    if resize and mutation:
+        old = data.context.service_consumptions[1]
+        changes = {
+            "metadata_before": b"?" + old.metadata_before[1:],
+            "metadata_after": b"?" + old.metadata_after[1:],
+            "request_ax": old.request_ax + 1,
+            "carry": not old.carry,
+            "frame_linear": old.frame_linear + 2,
+            "dosbox_writes": (),
+        }
+        data.context.service_consumptions[1] = replace(old, **{mutation: changes[mutation]})
+    elif mutation == "receipts":
+        data.context.service_consumptions.reverse()
+    elif mutation == "frame":
+        original = data.context.service_consumptions[0]
+        data.context.service_consumptions[0] = replace(original, frame_linear=original.frame_linear + 2)
+    elif mutation == "stores":
+        data.context.checked_stores += 1
+    elif mutation == "input":
+        return (replace(services[0], answer_ax=1), services[1])
+    elif mutation == "bytes":
+        project.loader.memory.store(HEAD + 5, b"\x01")
+    elif mutation == "ledger":
+        data.context.callsite_memory.apply_write(0x1110, 1, b"*")
+    return services

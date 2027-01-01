@@ -220,6 +220,7 @@ from .real16_census_fact_ownership import (
     new_census_fact_sets_8616,
 )
 from .real16_declared_interrupt8616 import (
+    DECLARED_RESIZE_FUNCTION_8616,
     DECLARED_VERSION_FUNCTION_8616,
     DECLARED_VERSION_SELECTOR_8616,
     KVIKDOS_CLOCK_PRESERVED_LANES_8616,
@@ -1674,8 +1675,8 @@ class _PathCensusContext8616:
     #: Opt-in private diagnostics, never proof authority; scratch work cannot
     #: retain the requested CALL because it clears callsite_addr.
     prefix_capture_requested: cython.bint = False
-    #: Scratch version receipts are tentative until all cut and native checks pass.
-    prefix_version_replay: list[DeclaredServiceConsumption8616] | None = None
+    #: Scratch service receipts are tentative until all cut and native checks pass.
+    prefix_service_replay: list[DeclaredServiceConsumption8616 | DeclaredResizeConsumption8616] | None = None
     prefix_consumed: cython.bint = False
     prefix_simulation_work: cython.longlong = 0
     prefix_boot_recompute: Callable[[object], object] | None = field(default=None, repr=False)
@@ -7213,13 +7214,13 @@ def _feasibility_apply_service_8616(
         )
     ctx.work_units += scratch.work_units - before
     if result is not None:
-        ctx.prefix_version_replay = None
+        ctx.prefix_service_replay = None
     if result is None and scratch.service_consumptions:
         receipt = scratch.service_consumptions[-1]
-        if ctx.prefix_version_replay is not None and type(receipt) is DeclaredServiceConsumption8616:
-            ctx.prefix_version_replay.append(receipt)
+        if ctx.prefix_service_replay is not None and _prefix_service_supported_8616(receipt):
+            ctx.prefix_service_replay.append(receipt)
         else:
-            ctx.prefix_version_replay = None
+            ctx.prefix_service_replay = None
         if isinstance(receipt, DeclaredDeviceInfoConsumption8616):
             return DeclaredServiceFlags8616.CLEARS_CARRY_ONLY
         if isinstance(receipt, DeclaredResizeConsumption8616):
@@ -8478,38 +8479,52 @@ def _prefix_call_bound_8616(
     return address in data.context.native_blocks and address in ctx.native_blocks
 
 
-def _prefix_version_owners_8616() -> tuple[object, ...]:
+def _prefix_service_supported_8616(
+    receipt: object,
+) -> typing.TypeGuard[DeclaredServiceConsumption8616 | DeclaredResizeConsumption8616]:
+    """Only replay exact version and single tail-MCB effects."""
+    return type(receipt) is DeclaredServiceConsumption8616 or (
+        type(receipt) is DeclaredResizeConsumption8616
+        and receipt.dosbox_writes is None
+        and receipt.dosbox_current_chain is None
+        and receipt.dosbox_new_header_before is None
+    )
+
+
+def _prefix_service_owners_8616() -> tuple[object, ...]:
     """Bind service admission to the original native crossing and effect owners."""
     return (
         _feasibility_apply_service_8616, _declared_service_crossing_8616,
         _cross_authenticated_declared_service_8616, _apply_bound_declared_service_8616,
         _declared_version_service_apply_8616, _declared_service_frame_8616,
         _declared_ivt_revoked_8616, service_relation_for_8616, declared_service_consumption_8616,
-        interrupt_call_vector_8616,
+        interrupt_call_vector_8616, _declared_resize_service_apply_8616,
+        _resize_current_metadata_8616, _resize_metadata_write_8616,
+        _resize_register_effects_8616, declared_resize_consumption_8616, resize_response_8616,
     )
 
 
-def _prefix_versions_current_8616(ctx: _PathCensusContext8616) -> bool:
-    """Only raw boot version receipts are eligible for fresh prefix checks."""
+def _prefix_services_current_8616(ctx: _PathCensusContext8616) -> bool:
+    """Only raw boot version and tail-resize receipts are eligible for fresh prefix checks."""
     if not ctx.service_consumptions:
         return True
     return (
-        all(type(item) is DeclaredServiceConsumption8616 for item in ctx.service_consumptions)
+        all(_prefix_service_supported_8616(item) for item in ctx.service_consumptions)
         and type(ctx.chain) is RawBootEntrySurface8616
-        and all(a is b for a, b in zip(_prefix_version_owners_8616(), _VERSION_OWNERS_8616, strict=True))
+        and all(a is b for a, b in zip(_prefix_service_owners_8616(), _PREFIX_SERVICE_OWNERS_8616, strict=True))
     )
 
 
-def _prefix_version_sites_8616(
+def _prefix_service_sites_8616(
     ctx: _PathCensusContext8616, data: _OwnedPrefixCensus8616,
 ) -> set[int] | None:
-    """Match one fresh feasibility crossing per retained raw version service, in order."""
+    """Match one fresh feasibility crossing per retained raw service, in order."""
     old = data.context
     if not old.service_consumptions:
         return set()
-    if not _prefix_versions_current_8616(old):
+    if not _prefix_services_current_8616(old):
         return None
-    fresh = ctx.prefix_version_replay
+    fresh = ctx.prefix_service_replay
     count = len(old.service_consumptions)
     if not fresh or len(fresh) % count:
         return None
@@ -8520,8 +8535,7 @@ def _prefix_version_sites_8616(
         ctx.work_units += 1
         prior = old.service_consumptions[index % count]
         if (_census_resource_failure_8616(ctx) is not None
-                or type(prior) is not DeclaredServiceConsumption8616
-                or type(current) is not DeclaredServiceConsumption8616 or prior != current):
+                or type(current) is not type(prior) or prior != current):
             return None
         sites.add(current.callsite_addr)
     return sites if len(sites) == count else None
@@ -8535,7 +8549,7 @@ def _prefix_calls_current_8616(ctx: _PathCensusContext8616, data: _OwnedPrefixCe
     row: object
     feasible = data.context.edge_feasibility
     terminal = data.context.prefix_terminal_call
-    sites = _prefix_version_sites_8616(ctx, data)
+    sites = _prefix_service_sites_8616(ctx, data)
     if feasible is None or terminal is None or sites is None:
         return False
     rows: set[cython.longlong] = set()
@@ -8725,8 +8739,8 @@ def _execute_prefix_extension_8616(
     if failure is not None:
         return failure
     ctx.prefix_call_consumptions.extend(data.consumed_calls)
-    if old.service_consumptions and ctx.prefix_version_replay is not None:
-        ctx.service_consumptions.extend(ctx.prefix_version_replay[:len(old.service_consumptions)])
+    if old.service_consumptions and ctx.prefix_service_replay is not None:
+        ctx.service_consumptions.extend(ctx.prefix_service_replay[:len(old.service_consumptions)])
     old.prefix_consumed = True
     ctx.raw_facts, old.raw_facts = old.raw_facts, set()
     ctx.normalized_facts, old.normalized_facts = old.normalized_facts, set()
@@ -8968,7 +8982,7 @@ def _census_joined_paths_8616(
 
     call_cut = _prefix_feasibility_request_8616(prefix)
     if prefix is not None and prefix.context.service_consumptions:
-        ctx.prefix_version_replay = []
+        ctx.prefix_service_replay = []
     call_rows = _feasibility_call_rows_8616(
         blocks_by_addr, cast("Mapping[int, IRBlock]", native), dangerous, callsite_addr, call_cut=call_cut,
         prefix_blocks=truncated, load_rows=load_rows, binding_context=ctx,
@@ -10867,7 +10881,7 @@ def _retain_prefix_census_8616(
     from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
     if ctx.prefix_consumed or not ctx.prefix_capture_requested or ctx.prefix_terminal_call is None:
         return None
-    if not _prefix_versions_current_8616(ctx):
+    if not _prefix_services_current_8616(ctx):
         return None
 
     with segment_call_dependency_traversal_scope_8616() as traversal:
@@ -12743,12 +12757,15 @@ def prove_fresh_real16_declared_function_entry_domain_8616(
     return None if captured is None else captured[0]
 
 
-def _raw_version_prefix_candidate_8616(services: tuple[DeclaredInterruptService8616, ...]) -> bool:
-    """Request optional capture only for a nonempty version-only service pool."""
+def _raw_service_prefix_candidate_8616(services: tuple[DeclaredInterruptService8616, ...]) -> bool:
+    """Request capture for explicit version and single tail-MCB relations."""
     for service in services:
-        if (type(service) is not DeclaredInterruptService8616
-                or service.function != DECLARED_VERSION_FUNCTION_8616
-                or service.selector != DECLARED_VERSION_SELECTOR_8616):
+        if type(service) is not DeclaredInterruptService8616:
+            return False
+        if service.function == DECLARED_VERSION_FUNCTION_8616 and service.selector == DECLARED_VERSION_SELECTOR_8616:
+            continue
+        if (service.function != DECLARED_RESIZE_FUNCTION_8616 or service.selector is not None
+                or service.resize is None or service.resize.dosbox is not None):
             return False
     return bool(services)
 
@@ -12771,7 +12788,7 @@ def prove_real16_raw_boot_invocation_domain_8616(
         project, None, callsite_addr, boot, boot_recompute, (),
         chain=surface, entry_call_preservations=records,
         declared_services=services,
-        prefix_capture=_raw_version_prefix_candidate_8616(services),
+        prefix_capture=_raw_service_prefix_candidate_8616(services),
     )
     return _domain_from_derivation_8616(
         project, None, callsite_addr, boot, boot_recompute, (), records,
@@ -13723,7 +13740,7 @@ _CANONICAL_FUSED_FACTORY_8616 = _make_fused_callee_operations_8616
 _CANONICAL_FUSED_PRODUCER_BUILDER_8616 = _fused_callee_producers_8616
 _CANONICAL_CALLER_PRODUCER_BUILDER_8616 = caller_prefix_owner_8616.fused_caller_prefix_producers_8616
 _BASE_FUSED_CALLEE_OPERATIONS_8616 = _make_fused_callee_operations_8616()
-_VERSION_OWNERS_8616 = _prefix_version_owners_8616()
+_PREFIX_SERVICE_OWNERS_8616 = _prefix_service_owners_8616()
 _CANONICAL_PREFIX_EXECUTION_PRODUCERS_8616 = _prefix_execution_producers_8616()
 
 
