@@ -13185,3 +13185,10 @@ succeeds with the exact boot prefix and 122645/128000 shared work.
 GP149 still exhausts local work at 0x12b3. Measure prefix selection
 before attributing that refusal to a missing record. The strict DOS
 blockers remain unchanged.
+
+GP174 removes the local exhaustion at 0x12b3. The caller census reaches
+a missing boundary at 0x12a2 and retries. The managed traversal still
+returns census_missing. Total work reached 128369/128000 after the last
+successful census on one replay. Two later replays expired on time.
+Inspect both shared_work and census_deadline_expired in the managed
+report. The strict GP173 blockers persist.

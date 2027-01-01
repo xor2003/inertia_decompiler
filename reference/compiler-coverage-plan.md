@@ -89,6 +89,49 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP174 Sparse write checks across the fetched code range, 1 January 2027
+
+GP149 managed DENSW stopped prefix selection after 0x129a and 0x129f.
+The exact boundary lookup at 0x12a2 missed at shared work 67978. The
+subsequent caller census exhausted 20154/20000 inside 0x1634 before
+reaching the next CALL. Three write checks used 218, 227 and 256 fetched
+spans against only 54, 54 and 56 written bytes. The combined written
+envelope covered the code despite separate writes on either side.
+
+For small canonical ledgers with a validated envelope and no extra caller
+range, charge each known and unknown byte against the tracked fetch
+bounds. Any interior key still goes through exact interval membership.
+The 200-span regression previously spent 638 units. Controls exercise a
+protected byte in each ledger, an interior hole and exhaustion during the
+second walk. No limits or speculative call selection changed.
+
+Installed 9323f73d5, 251 native tests in 95.32 s and 42 focused
+tests after installation. Scoped lint-iteration exited 2 with the same
+19 findings, standalone ty reports 475 diagnostics in the domain module.
+No full pipeline or quality gate claimed. GP149 now reaches 0x12a2 in
+31.77 s, call_boundary_unproven, 18688/20000 local and 85796 shared,
+3482/3482/3482/3481/1. The demand retry proves 0x12a2 (18239 local)
+then 0x1630 (11697 local, 123392 shared, 1580/1580/1580/1580/0).
+A separate final observation read 128369/128000 after the last census.
+The shared_work report in b8af48b35 covers those later charges. Both
+empty-history controls failed before the change. All 40 probe tests
+passed after it, including live managed cases. Scoped probe lint and
+standalone probe ty passed.
+
+Conditional full_program DOS matched 255/255 and detected RET 254,
+STORE 2 and BRANCH 1. Helper 16/16, generated caller and helper identical
+to GP173 including three scalar calls.
+Both suites exited 1. Strict decompile_failed remains blocked by
+terminal_jump_selector_window_unproved and call_preservation_unproved.
+No function or strict cell acceptance. Evidence in
+.cache/agent-tool-output/cov-1224/gp174 and .cache/gp174{,f}-dos.
+Two live b8af48b35 probe runs under the same limits expired earlier
+at 111695 and 120224 units. Both reported zero work excess and a true
+census_deadline_expired. The latter attempt expired inside 0x1630.
+The 128369 result comes from observed.log on 9323f73d5.
+Observed 13:08:04 to 13:27:27 CET (19m23s including overlapping build,
+test and replay waits).
+
 ### GP173 Consume a caller-bound spill return, 1 January 2027
 
 GP172 proved a return but the call preservation collector reported

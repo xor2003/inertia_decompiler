@@ -8,6 +8,21 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP174 (9323f73d5, b8af48b35). Run GP149 with the GP141f launch
+receipt and DENSW.EXE, 0x11a0 --boot-call 0x12b3 --boot-managed.
+The prior local exhaustion is gone. The first attempt now stops on
+the 0x12a2 boundary at 18688/20000. Demand retries the same prefix
+at 0x12a2 (18239/20000) then reaches 0x1630 at 123392 shared.
+Read managed.shared_work for final usage after the last census.
+Evidence .cache/agent-tool-output/cov-1224/gp174/ (edge.json, observed.log, probe.json, again.json).
+The two post-report runs hit the wall deadline earlier at 111695 and
+120224 units respectively. Check census_deadline_expired separately.
+Next isolate the work after 0x1630. The earlier GP173 record path
+spends another 15320 units rediscovering the terminal twice. Also
+measure avoiding the duplicate caller walk before changing demand.
+Exact bounds are absent at 0x12a2 during prefix selection. Retain
+negative tests for missing inventory, HLT and mutated code.
+
 GP173 (ce7fe8e8b, 9f4136022) closes the GP172 record question.
 boot_return_record_8616 now retains the 0x1630 return domain for
 0x12a2 with its two authenticated predecessors. Reproduce with the
