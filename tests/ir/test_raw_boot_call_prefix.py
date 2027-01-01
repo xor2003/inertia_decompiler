@@ -21,6 +21,7 @@ from __future__ import annotations
 import io
 from collections.abc import Iterator
 from dataclasses import FrozenInstanceError, replace
+from types import ModuleType
 
 import angr
 import pytest
@@ -840,3 +841,105 @@ def test_nested_raw_entry_replays_the_call_without_a_redundant_head(monkeypatch,
     project.loader.memory.store(changed, b"\x3b")
     assert not record.complete_for(record.required_scope)
     assert returns._child_record(project, link, 0x1041, resolver, ()) is None
+
+
+@pytest.mark.parametrize("in_flight", [True, False], ids=["cyclic", "idle"])
+def test_boot_return_record_skips_the_proof_of_an_in_flight_callee(
+    monkeypatch: pytest.MonkeyPatch, in_flight: bool,
+) -> None:
+    """A callee the closure owner holds in flight can never yield its return record.
+
+    The record is finally collected through the callee's own effect closure,
+    and the closure owner refuses a callee already in flight in the active
+    resolution as a cyclic revisit. That holder encloses the whole request,
+    so proving the return first only spends shared work on a certain refusal.
+    An idle callee still reaches the native binding and the proof.
+    """
+    from inertia.ir import real16_boot_return as returns
+
+    project, boundary, raw, boot = _prefix_world(nested=True)
+    source = _install(monkeypatch, project, boundary, boot)
+    resolver = _resolver(project)
+    descended: list[int] = []
+    original = returns._descend
+
+    def descend(current, request, body, call_boundary, target_resolver):
+        descended.append(request.callsite_addr)
+        return original(current, request, body, call_boundary, target_resolver)
+
+    monkeypatch.setattr(returns, "_descend", descend)
+    # The synthetic MZ carries no DOS startup contract; the boot evidence and
+    # the native census stay real.
+    monkeypatch.setattr(returns, "startup_policy", lambda outer: object())
+    resolution = owner._CalleeResolution8616(resolver=resolver)
+    resolution.in_flight = frozenset((PREFIX_CALLEE,)) if in_flight else frozenset()
+    monkeypatch.setattr(project, "_inertia_entry_domain_call_resolution_8616", resolution, raising=False)
+    record = returns.boot_return_record_8616(project, source, raw, boundary, PREFIX_CALL, ())
+    if in_flight:
+        assert record is None
+        assert descended == []
+        return
+    assert descended == [PREFIX_CALL]
+    assert record is not None and record.failure is None, record
+
+
+def _record_spy(monkeypatch: pytest.MonkeyPatch) -> tuple[ModuleType, list[int], tuple]:
+    """Bind a fixture world whose nested return proof counts its native descents."""
+    from inertia.ir import real16_boot_return as returns
+
+    project, boundary, raw, boot = _prefix_world(nested=True)
+    source = _install(monkeypatch, project, boundary, boot)
+    monkeypatch.setattr(returns, "startup_policy", lambda outer: object())
+    descended: list[int] = []
+    original = returns._descend
+
+    def descend(current, request, body, call_boundary, target_resolver):
+        descended.append(request.callsite_addr)
+        return original(current, request, body, call_boundary, target_resolver)
+
+    monkeypatch.setattr(returns, "_descend", descend)
+    return returns, descended, (project, source, raw, boundary, PREFIX_CALL, ())
+
+
+def test_boot_return_record_settles_once_per_traversal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An identical request recalls its complete record inside one traversal only."""
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    returns, descended, request = _record_spy(monkeypatch)
+    with declared_entry_dependency_traversal_scope_8616() as traversal:
+        first = returns.boot_return_record_8616(*request)
+        assert first is not None and first.failure is None
+        settled = traversal.census_work_units
+        assert returns.boot_return_record_8616(*request) is first
+        assert descended == [PREFIX_CALL]
+        assert traversal.census_work_units == settled
+        # Another prior pool is another request and derives its own record.
+        returns.boot_return_record_8616(project=request[0], source=request[1], body=request[2],
+                                        boundary=request[3], site=PREFIX_CALL, prior=(first,))
+        assert descended == [PREFIX_CALL, PREFIX_CALL]
+    with declared_entry_dependency_traversal_scope_8616():
+        again = returns.boot_return_record_8616(*request)
+    assert again is not None and again.failure is None and again is not first
+    assert descended == [PREFIX_CALL, PREFIX_CALL, PREFIX_CALL]
+
+
+@pytest.mark.parametrize("changed", ["callee", "caller"])
+def test_settled_boot_return_record_is_withdrawn_by_a_changed_byte(
+    monkeypatch: pytest.MonkeyPatch, changed: str,
+) -> None:
+    """A record whose linked bytes changed is never recalled inside the same traversal."""
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    returns, descended, request = _record_spy(monkeypatch)
+    with declared_entry_dependency_traversal_scope_8616() as traversal:
+        first = returns.boot_return_record_8616(*request)
+        assert first is not None and first.failure is None
+        project = request[0]
+        project.loader.memory.store(PREFIX_CALLEE if changed == "callee" else HEAD, b"\xf4")
+        again = returns.boot_return_record_8616(*request)
+        assert again is not first
+        assert descended == [PREFIX_CALL, PREFIX_CALL]
+        assert not traversal.boot_return_records
+        if changed == "callee":
+            # The RET of the callee is gone: the ordinary proof refuses.
+            assert again is None

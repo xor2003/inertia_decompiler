@@ -184,6 +184,23 @@ class BootCallStatus(StrEnum):
 def _boot_return_status(
     project: Project, root: int, source: Real16InvocationSource8616, site: int, child_site: int | None,
 ) -> BootCallStatus:
+    """Prove the whole return or isolate a single child inside the worker's request ledger.
+
+    The declared-entry pipeline proves its call records inside one bounded
+    request traversal, and the nested boot return runs under that same
+    scope: an ambient request is inherited unchanged, a standalone probe
+    opens the production allowance instead of one default ledger per
+    top-level derivation, which no worker ever does.
+    """
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    with declared_entry_dependency_traversal_scope_8616():
+        return _prove_boot_return_status(project, root, source, site, child_site)
+
+
+def _prove_boot_return_status(
+    project: Project, root: int, source: Real16InvocationSource8616, site: int, child_site: int | None,
+) -> BootCallStatus:
     """Prove the whole return or isolate a single child without prior records."""
     from inertia.ir import entry_domain_call_preservation as owner
     from inertia.ir import real16_boot_return as returns

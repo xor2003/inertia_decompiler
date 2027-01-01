@@ -302,3 +302,42 @@ def test_boot_call_matches_worker_native_request_lifetime(monkeypatch):
         parent = cache._ACTIVE.get()
         probe.boot_call(object(), 1, 2, 3)
         assert sessions[-1] is parent
+
+
+def test_boot_return_shares_the_worker_request_ledger(monkeypatch):
+    """The nested return is proved inside the declared-entry request traversal.
+
+    A standalone probe opens the production allowance (128000 shared units,
+    25000 selector-batch units, 50 s) instead of one default ledger per
+    top-level derivation, and an ambient request is inherited unchanged.
+    """
+    import time
+
+    from inertia.ir import real16_boot_return as returns
+    from inertia.ir import segment_call_preservation as scopes
+    from tests.ir.test_raw_boot_call_prefix import HEAD, PREFIX_CALL, _install, _prefix_world
+
+    project, boundary, _, boot = _prefix_world(nested=True)
+    _install(monkeypatch, project, boundary, boot)
+    seen = []
+
+    def refused(project, link, resolver):
+        traversal = scopes._AMBIENT_DEPENDENCY_TRAVERSAL_8616.get()
+        seen.append(None if traversal is None else (
+            traversal.census_work_limit, traversal.selector_batch_work_limit, traversal.census_deadline,
+        ))
+        return None
+
+    monkeypatch.setattr(returns, "prove_nested_boot_return_8616", refused)
+    started = time.monotonic()
+    status, _ = probe.boot_call(project, HEAD, PREFIX_CALL, 0x1040, prove_return=True)
+    finished = time.monotonic()
+    assert status is probe.BootCallStatus.REFUSED
+    assert scopes._AMBIENT_DEPENDENCY_TRAVERSAL_8616.get() is None
+    [(limit, batch, deadline)] = seen
+    assert (limit, batch) == (128000, 25000)
+    assert started <= deadline <= finished + 50.0
+    with scopes.segment_call_dependency_traversal_scope_8616(census_work_limit=1000) as outer:
+        probe.boot_call(project, HEAD, PREFIX_CALL, 0x1040, prove_return=True)
+        assert seen[-1][0] == 1000
+        assert scopes._AMBIENT_DEPENDENCY_TRAVERSAL_8616.get() is outer

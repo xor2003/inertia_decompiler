@@ -3,6 +3,7 @@ Responsibility: Bind nested native returns to the observed DOS boot prefix.
 """
 from __future__ import annotations
 
+import time
 from collections import deque
 from collections.abc import Callable, Container
 from dataclasses import dataclass, field
@@ -31,10 +32,12 @@ from .real16_invocation_domain import (
     Real16InvocationFailure8616,
     Real16InvocationKind8616,
     _block_dominates_8616,
+    _census_deadline_8616,
     _DeclaredCallChainConstruction8616,
     _DeclaredInvocationConstruction8616,
     _derive_invocation_domain_8616,
     _domain_from_derivation_8616,
+    _enrolled_verdict_current_8616,
     _invocation_boot_evidence_8616,
     _invocation_use_bound_8616,
     _RawBootChildConstruction8616,
@@ -427,11 +430,148 @@ def prove_nested_boot_return_8616(
     return _derive(project, link, target, records, proofs)
 
 
+def _cyclic_return_callee_8616(
+    project: object, boundary: ExactFunctionRangeBoundary8616, site: int,
+    resolver: DirectCallTargetResolver8616,
+) -> bool:
+    """Return whether the closure owner already holds this CALL's callee in flight.
+
+    The return record is collected last, through the callee's own effect
+    closure. The closure owner refuses a callee that the active resolution
+    already holds in flight as a cyclic revisit, before any retained closure
+    or budget is consulted. Every holder adds one address and restores the
+    prior set on exit, and the holder of this callee encloses the whole
+    request, so that refusal cannot change while the return is proved: the
+    record would be refused after the full cost of its proof. Only the
+    cyclic refusal is predicted here; every other verdict still derives
+    from the proof.
+    """
+    resolution = owner._active_resolution_8616(project)
+    if resolution is None:
+        return False
+    index = decoded_callsite_index_for_boundary_8616(project, boundary, direct_target_resolver=resolver).index
+    decoded = None if index is None else owner._decoded_entry_for_callsite_8616(
+        index, boundary, owner._decoded_instruction_map_8616(boundary), site, resolver,
+    )
+    return decoded is not None and owner._callee_resolution_guard_failure_8616(
+        project, resolution, decoded.target_addr,
+    ) is owner.EntryDomainCallPreservationFailure8616.DEPENDENCY_UNPROVEN
+
+
+@dataclass(frozen=True)
+class BootReturnRecordKey8616:
+    """Identities of one nested boot-return request inside one traversal.
+
+    The project, invocation source, caller artifact and boundary, the call
+    site and every prior record are pinned by identity, so equivalent input
+    wrappers cannot recall another request's record. This key grants no
+    proof and no cached verdict.
+    """
+
+    project_identity: int
+    source_identity: int
+    caller_identity: int
+    boundary_identity: int
+    callsite_addr: int
+    prior_identities: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class _SettledBootReturnRecord8616:
+    """One complete nested boot-return record with every object that proved it."""
+
+    key: BootReturnRecordKey8616
+    project: object
+    source: Real16InvocationSource8616
+    body: IRFunctionArtifact
+    boundary: ExactFunctionRangeBoundary8616
+    prior: tuple[EntryDomainCallPreservation8616, ...]
+    record: EntryDomainCallPreservation8616
+
+
+def _boot_return_record_key_8616(
+    project: object, source: Real16InvocationSource8616, body: IRFunctionArtifact,
+    boundary: ExactFunctionRangeBoundary8616, site: int, prior: tuple[EntryDomainCallPreservation8616, ...],
+) -> BootReturnRecordKey8616 | None:
+    """Pin every input of one nested boot-return request by identity.
+
+    A prior pool that is not a tuple cannot be pinned; such a request is
+    neither recalled nor settled.
+    """
+    if type(prior) is not tuple:
+        return None
+    return BootReturnRecordKey8616(
+        id(project), id(source), id(body), id(boundary), site, tuple(id(record) for record in prior),
+    )
+
+
+def _record_return_domain_8616(
+    record: EntryDomainCallPreservation8616,
+) -> Real16InvocationDomain8616 | None:
+    """Return the proven return domain a complete record's callee closure was built under."""
+    callee = record.callee
+    if record.failure is not None or callee is None:
+        return None
+    scope = callee.state.invocation_scope
+    return scope if type(scope) is Real16InvocationDomain8616 else None
+
+
+def _settled_boot_return_record_8616(
+    key: BootReturnRecordKey8616,
+) -> _SettledBootReturnRecord8616 | None:
+    """Recall the complete record this traversal already settled for the identical request.
+
+    Inside one synchronous traversal the identical request proves the same
+    return again. The recall is kept only while the proven return's live
+    channels still authenticate: the ordinary currency rule of
+    ``_enrolled_verdict_current_8616`` on the return domain (boot
+    recompute and every linked boundary's bytes, the nested callees
+    included) and the census deadline. A changed executable byte in any
+    linked surface or an expired deadline withdraws the record, and the
+    caller runs the ordinary proof, which refuses by its own gates. The
+    recall performs no proof and charges no unit. It is no verdict: every
+    consumer still authenticates the record at its own native row exactly
+    as it authenticates a fresh one.
+    """
+    scope: object
+    from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
+
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        records = cast(
+            dict[BootReturnRecordKey8616, _SettledBootReturnRecord8616], traversal.boot_return_records,
+        )
+        settled = records.get(key)
+        if settled is None:
+            return None
+        scope = _record_return_domain_8616(settled.record)
+        if (scope is None or time.monotonic() > _census_deadline_8616()
+                or not _enrolled_verdict_current_8616(scope, True)):
+            records.pop(key, None)
+            return None
+        return settled
+
+
+def _settle_boot_return_record_8616(settled: _SettledBootReturnRecord8616) -> None:
+    """Keep one complete nested boot-return record beside its key for this traversal only."""
+    from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
+
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        cast(
+            dict[BootReturnRecordKey8616, _SettledBootReturnRecord8616], traversal.boot_return_records,
+        )[settled.key] = settled
+
+
 def boot_return_record_8616(
     project: object, source: Real16InvocationSource8616, body: IRFunctionArtifact,
     boundary: ExactFunctionRangeBoundary8616, site: int, prior: tuple[EntryDomainCallPreservation8616, ...],
 ) -> EntryDomainCallPreservation8616 | None:
-    """Attempt launch-bound service returns before falling back to ordinary prefix collection."""
+    """Attempt launch-bound service returns before falling back to ordinary prefix collection.
+
+    A callee the active resolution holds in flight refuses before any proof
+    (``_cyclic_return_callee_8616``). The complete record of an identical
+    request already settled in this traversal is recalled while its return
+    domain still authenticates (``_settled_boot_return_record_8616``).
+    """
     if source.declared_services or owner.direct_evidence_deadline_expired_8616(project):
         return None
     boot = _invocation_boot_evidence_8616(source.boot)
@@ -439,13 +579,26 @@ def boot_return_record_8616(
         return None
     if startup_policy(boot.environment) is None:
         return None
-    parent = RawBootCallRequest8616(source, site, prior)
     resolver = cast(DirectCallTargetResolver8616, owner._premise_target_resolver_8616(project))
+    if _cyclic_return_callee_8616(project, boundary, site, resolver):
+        return None
+    key = _boot_return_record_key_8616(project, source, body, boundary, site, prior)
+    settled = None if key is None else _settled_boot_return_record_8616(key)
+    if settled is not None:
+        return settled.record
+    parent = RawBootCallRequest8616(source, site, prior)
     link = _descend(project, parent, body, boundary, resolver)
     if link is None:
         return None
     terminal = prove_nested_boot_return_8616(project, link, resolver)
-    return None if terminal is None else _record(project, link, terminal, resolver)
+    if terminal is None:
+        return None
+    record = _record(project, link, terminal, resolver)
+    if key is not None and record is not None and _record_return_domain_8616(record) is not None:
+        _settle_boot_return_record_8616(
+            _SettledBootReturnRecord8616(key, project, source, body, boundary, prior, record),
+        )
+    return record
 
 
 def first_linear_call_8616(body: IRFunctionArtifact, target: int) -> int | None:

@@ -212,6 +212,17 @@ class SegmentCallDependencyTraversal8616:
     #: owner), only while that domain's live channels still authenticate.
     #: Nothing else consults this map: it is no verdict and no proof.
     chain_parent_replays: object = field(default_factory=dict)
+    #: Nested boot-return records settled inside this synchronous traversal:
+    #: typed request key (``BootReturnRecordKey8616`` in the boot-return
+    #: owner) -> ``_SettledBootReturnRecord8616``, which retains the key and
+    #: every input object, so no identifier is recycled while the traversal
+    #: lives. A request with any other input derives again, and the owner
+    #: withdraws a settled record whose return domain no longer
+    #: authenticates (linked bytes, boot authority, census deadline). The map
+    #: dies with the traversal. Nothing else consults it: it is no verdict
+    #: and no proof, and every consumer still authenticates a recalled
+    #: record at its own native row.
+    boot_return_records: object = field(default_factory=dict)
 
 
     @property
