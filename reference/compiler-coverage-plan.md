@@ -89,6 +89,57 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP214 Guarded return projection at scoped import, 2 January 2027
+
+dc46cdb41 and c1768718c. Start with the small positive and negative
+controls. The CLI route through three guarded calls took 1.30s in cli6.
+The real probe needs a quiet host. Read work_checkpoints and
+census_deadline_expired before investigating an earlier parent refusal.
+
+```sh
+PYTHON_JIT=1 nice -n10 .venv/bin/python -m pytest -q \
+  tools/dev/tests/test_repro_entry_projection.py tests/ir/test_raw_boot_call_prefix.py \
+  -k 'boot_view or guarded_return_group'
+case_dir=.cache/gp207f-dos/dense_switch-msc51-small/case-000
+PYTHON_JIT=1 nice -n10 .venv/bin/python -m tools.dev.repro_entry_projection \
+  "$case_dir/DENSW.EXE" "$case_dir"/*.kvikdos-launch.json 0x11a0 \
+  --boot-call 0x12b3 --boot-return --boot-with-prefix --boot-view
+```
+
+Evidence in .cache/agent-tool-output/cov-1224/gp214/. The scoped view
+consumes the return's original records plus the verified near returns,
+only for the exact artifact, boundary, RET and live invocation. Each
+guarded record proves CS alone. A changed instruction, target, scope,
+table or inconsistent counters revokes the proof. No unconditional
+callee closure follows. The default route reproduced application_empty
+in g3 before the fix. The focused real diagnostic with explicit original
+records advanced from application_empty to applied at 0x11e3 (baseline.err
+and live.err). Raw/normalized/classified/materialized/failed 20/1/1/1/0.
+Four call targets remain not_requested. The new CLI probe on the busy
+host expired during the parent proof (demo through demo3). This leaves
+real default-path application unverified. Preserve both budgets.
+
+Both source and Cython selections passed 452 tests before the final
+fixture extraction. The four focused tests then passed on the compiled
+modules. Scoped lint and architecture checks passed. The scoped ty
+runs retain 221 IR and 67 CLI diagnostics. No full quality or pipeline
+gate is claimed. The host exceeded the timing load threshold.
+
+The GP137 conditional DENSW full_program replay in .cache/gp214-dos
+returned 255/255. The generated dispatch and main bodies match GP213
+byte for byte, including the three scalar calls. The 16 dispatch inputs
+match. RET 254, STORE 2, BRANCH 1 were all behavior_failed against 255.
+The suite exited 1 because proof remains conditional. Without the extra
+declaration .cache/gp214f-dos timed out, exit 1, retaining
+terminal_jump_selector_window_unproved. No new accepted cell.
+
+The 27-file additional native selection passed in three parts on
+master (na 155 with four skips, nb2 141, nc 211). These are 507
+passes with some overlap with the first selection. Earlier combined
+runs and the first middle group ended with status 143.
+
+02:10:13 to 06:43:13 CET, 273m00s wall including build and replay waits.
+
 ### GP213 Three guarded returns in one traversal, 2 January 2027
 
 205df18cd. Run this before requesting GP212's three separate

@@ -8,6 +8,17 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP214 (dc46cdb41, c1768718c). See the first plan entry for the fast
+four-test reproducer and --boot-view. Three verified guarded returns
+now supply scoped CS evidence at import. Recheck the command on a
+quiet machine first. The real default route exceeded its parent
+deadline under load. The earlier explicit-record probe applied the
+jump, with four call targets not requested. Next trace the worker
+boundary at _prepare_pending_native_entry_8616 and the exact incoming
+edge. Keep the GP208 controls, preserve conditional scope and require
+the independent boundary witness for the dispatcher. The strict DOS
+cell timed out. GP137 supplemental proof remains conditional.
+
 GP213 (205df18cd). See the first plan entry for one 36.55s command
 and gp213/installed.json. A single managed return carries all three
 guarded returns, each with the live selector and its own return IP.

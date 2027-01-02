@@ -13540,3 +13540,15 @@ An exploratory run with an alternate module loader exited 139
 after the test summary (gp213/native2). Standard final runs in both
 trees completed normally (final2 and primary). No root cause
 established for the exploratory exit.
+
+### GP214 Guarded projection and worker admission, 2 January 2027
+
+The scoped importer can use verified guarded returns for CS on the
+owning view. The standalone three-call case passes. The explicit-record
+DENSW diagnostic applied one jump. The new default-path CLI stopped
+earlier with census_deadline_expired under load. See the GP214 commands
+in the plan and .cache/agent-tool-output/cov-1224/gp214/demo3.json.
+Recheck on a quiet host. The worker still needs exact incoming scope
+and call-target evidence. Keep the independent dispatcher witness
+requirement. The strict GP214 run timed out with a selector refusal
+in its artifacts. Conditional DOS success cannot close this issue.
