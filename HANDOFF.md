@@ -8,6 +8,15 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP216 (864512c7b). The GP215 real --guarded-entry command now
+proves the full conditional jump and target projection, including all
+four CALLs, on both source and installed Cython. See gp216/installed.json.
+Next carry this exact proof through worker entry and Clinic without
+converting it to a declared admission or universal native near-call
+pipeline. Revalidate consumed scope, incoming row and source identity.
+The strict worker and independent 0x1110 witness remain open. Do not
+repeat GP215 prefix diagnosis unless the host is quiet and it recurs.
+
 GP215 (4a97e8bca). Run the first plan entry's --guarded-entry
 reproducer on a quiet host. It derives the sole boot CALL and
 checks scoped jump application using the pending worker artifact.

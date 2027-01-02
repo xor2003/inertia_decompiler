@@ -89,6 +89,41 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP216 Guarded CALL admission and residual checks, 2 January 2027
+
+864512c7b. Run GP215's --guarded-entry command first. In the small
+fixture the explicit target request worked while automatic selection
+returned control_only. The shared projection policy now requests fresh
+targets for a guarded whole-return owner. An entry without that evidence
+keeps its prior mode. Selection conveys no proof. A partial jump
+application, unrequested or incomplete targets and inconsistent counts
+cannot pass the guarded projection. The three exact destinations and
+continuations are covered, including revocation after a table change.
+
+.cache/agent-tool-output/cov-1224/gp216/{source,installed}.json
+both prove the conditional DENSW projection from boot site 0x12b3
+to 0x11a0. 125148/128000 shared work. Raw/normalized/classified/
+materialized/failed jump 20/1/1/1/0, CALL 4/4/4/4/0, no pending
+blocks. This authenticates the invocation's control and outgoing
+targets. It does not establish generic register effects or supply
+the independent boundary witness for 0x1110. Timing is not a
+benchmark on this loaded host. The installed command took 47.30s.
+
+227 scoped tests passed on source and again after Cython compilation.
+Scoped lint and startup architecture passed. The scoped ty selection
+retains 67 CLI diagnostics, down from 68 including the mode owner.
+The full quality and pipeline gates remain open.
+
+.cache/gp216-dos with the GP137 declaration passed conditionally,
+full_program 255/255. Both generated functions match GP214 byte for
+byte, including three scalar calls. Dispatch matched on 16 inputs.
+RET 254, STORE 2 and BRANCH 1 all produced behavior_failed.
+.cache/gp216f-dos strict decompilation failed with
+call_preservation_unproved and terminal_jump_selector_window_unproved.
+Both suite exits 1. No new accepted cell.
+
+07:03:34 to 07:17:38 CET, 14m04s wall including build and replay waits.
+
 ### GP215 Check the worker bundle under the sole boot edge, 2 January 2027
 
 4a97e8bca. Use the short fixture first. Run --guarded-entry for a

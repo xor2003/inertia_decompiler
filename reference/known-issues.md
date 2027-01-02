@@ -13561,3 +13561,12 @@ semantic refusal at the guarded callee. Recheck under the existing
 deadline on a quiet host. The small three-site proof and the retained
 GP214 DOS controls pass. Conditional jump transport still needs
 residual and target checks before worker consumption.
+
+### GP216 Conditional DENSW projection versus worker input, 2 January 2027
+
+GP215's prefix timeout did not recur in gp216/installed.json.
+The guarded projection at 0x11a0 admits all four targets and leaves
+no pending blocks. The ordinary worker has no retained guarded input
+yet. Strict gp216f-dos still reports call preservation and selector
+window refusals. Keep the conditional proof separate from unrestricted
+call effects and the dispatcher's independent boundary witness.
