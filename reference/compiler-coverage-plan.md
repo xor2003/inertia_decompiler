@@ -89,6 +89,58 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP222 Carry the guarded boot premise through validation, 2 January 2027
+
+The GP221 isolated diagnostic was repeated with the measured
+DISCOVERY_INCOMPLETE setup and the summary collector observed at each
+structuring comparison. The first two requests hit guarded parent
+and return deadlines (106604 and 120865 units of 128000). A quieter
+run completed in 108.62s. In .cache/agent-tool-output/cov-1224/gp222/
+quiet.times.3556067.jsonl the first two pass comparisons had **empty**
+effect deltas. Their refusals came from entry_scope_unbound on both
+sides. The array pass separately reported three capture_unavailable
+issues. Old GP217 stack deltas no longer describe this input.
+
+```sh
+PYTHON_JIT=1 nice -n10 .venv/bin/python -m pytest -q \
+  tests/validation/test_near_call_semantic_premise.py -k guarded_boot
+G=.cache/agent-tool-output/cov-1224/gp222
+jq -c '[.stage,.result.status,.result.premise_failure,.result.semantic_failures]' \
+  "$G/quiet.times.3556067.jsonl"
+```
+
+The prefix first refused a live guarded call (8.36s). A second control
+showed that dropping segment state lost the premise (6.17s). Both
+contracts now pass (6.57s) along with changed IR, source, jump table,
+lost attachment and tampered receipt checks. A conditional receipt
+requires the installed boot source, exact incoming edge, parent path,
+current scoped view and authenticated codegen source. Matching
+receipts never authorize an unconditional pass.
+
+5ef52b1d2. Scoped lint-iteration and ty exited 0. Focused tests passed
+201 on source (71.00s) and 201 compiled (68.91s). Broad gates not run.
+Strict gp222f-dos timed out at 126.13s wall (exit 1). In the isolated
+GP221 body replay, after.times.3564874.jsonl recorded conditional
+codegen, conditional loop recovery and conditional overall structuring.
+All three 0x1110 calls were present on both sides, with no stack write
+delta. The isolated run timed out at 120.08s (exit 124) in postprocess,
+so there is no new final payload or acceptance.
+
+The array comparison failed separately. Its before summary already
+lacks all three call captures. after.times.3564874 lines 252–255 show
+the second CSE prefix rebuilt the projection. At lines 316–341 the
+array pass changed nothing and validation reported missing captures
+before and after. ESP republish succeeded later at line 376. Isolate
+the earlier regeneration boundary before changing the array pass.
+
+GP137 declared input gp222-dos passed full_program conditional
+255/255 (106.98s, suite exit 1). Both generated bodies matched
+GP221 exactly, including three scalar calls. Dispatch matched 16/16.
+The three mutations failed behavior with 254/2/1 as intended.
+No matrix promotion. Standalone selector coverage at 0x1110 is open.
+
+09:12:07 to 09:31:22 CET, 19m15s wall including build and replay waits.
+
 ### GP221 Re-prove guarded stack uses after semantic regeneration, 2 January 2027
 
 The full prefix rebuilt the semantic IR on the same guarded entry.

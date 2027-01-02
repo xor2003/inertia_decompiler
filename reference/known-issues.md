@@ -13618,3 +13618,13 @@ was structuring codegen at 0x11a0. DCE and final brace normalization
 were rejected later, with the final pass restored. The saved trace
 does not prove that braces caused the original delta. Require a
 focused comparison and strict DOS evidence before closing the case.
+
+### GP222 Conditional boot receipts and the array comparison, 2 January 2027
+
+The prior structuring codegen and loop refusals had empty effect
+deltas. The missing entry_scope_unbound proof is now represented by
+a checked guarded_boot_call receipt. The overall isolated comparison
+is conditional. The intermediate array comparison still fails with
+capture_unavailable for all three dispatch calls in both summaries
+after semantic regeneration. See the GP222 plan entry. Keep this
+failure visible until reattachment is verified on the live source.

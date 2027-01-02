@@ -8,6 +8,15 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP222 (5ef52b1d2). Read the first plan entry. The GP221 setup now
+gives conditional structuring, no acceptance. The array comparison
+fails even before its pass. Inspect after.times.3564874 lines 252–376.
+The guarded input is rebuilt and capture republish happens too late.
+Check retained Semantics admission at _admit_retained_projection_8616
+and the guarded prefix regression. Preserve new-artifact reproof,
+source checks, refusal on malformed state and unconditional separation.
+Strict timed out, separate 0x1110 selector proof still open.
+
 GP221 (737d29536). Guarded capture reproof passed on the small caller
 and the isolated DENSW body now gets past invalid_binding. The first
 plan entry lists the regression and the GP221 saved traces. Strict
