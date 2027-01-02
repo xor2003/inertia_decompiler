@@ -628,18 +628,19 @@ def _admit_retained_projection_8616(
     )
     restore = not codegen_content
     if os.environ.get("INERTIA_DEBUG_PASS_TIMES") and not codegen_content:
+        old_ir = _ir_artifact_digest_8616(projection.outputs.function)
+        new_ir = _ir_artifact_digest_8616(raw_ir)
+        old_ssa = _ssa_artifact_digest_8616(projection.function_ssa)
+        new_ssa = _ssa_artifact_digest_8616(function_ssa)
         with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
-            _rp_f.write("[pass] RP restore-needed ir-ident=%s ssa-ident=%s ir-digest=%s ssa-digest=%s old-ir-d=%s new-ir-d=%s old-ssa-d=%s new-ssa-d=%s\n"
-                        % (projection.outputs.function is raw_ir,
-                           projection.function_ssa is function_ssa,
-                           _ir_artifact_digest_8616(projection.outputs.function)
-                           == _ir_artifact_digest_8616(raw_ir),
-                           _ssa_artifact_digest_8616(projection.function_ssa)
-                           == _ssa_artifact_digest_8616(function_ssa),
-                           (_ir_artifact_digest_8616(projection.outputs.function) or "none")[:8],
-                           (_ir_artifact_digest_8616(raw_ir) or "none")[:8],
-                           (_ssa_artifact_digest_8616(projection.function_ssa) or "none")[:8],
-                           (_ssa_artifact_digest_8616(function_ssa) or "none")[:8]))
+            _rp_f.write(
+                f"[pass] RP restore-needed ir-ident={projection.outputs.function is raw_ir}"
+                f" ssa-ident={projection.function_ssa is function_ssa}"
+                f" ir-digest={old_ir is not None and old_ir == new_ir}"
+                f" ssa-digest={old_ssa is not None and old_ssa == new_ssa}"
+                f" old-ir-d={(old_ir or 'none')[:8]} new-ir-d={(new_ir or 'none')[:8]}"
+                f" old-ssa-d={(old_ssa or 'none')[:8]} new-ssa-d={(new_ssa or 'none')[:8]}\n"
+            )
 
     if restore and not _raw_reatach_current_8616(
         boundary, raw_ir, source_ir, function_ssa, function,
@@ -683,9 +684,8 @@ _SSA_ARTIFACT_DIGEST_MEMO_8616: dict[cython.longlong, tuple[object, str]] = {}
 def _ssa_artifact_digest_8616(artifact: object) -> str | None:
     """Return one deterministic content digest for an SSA artifact, or None.
 
-    Same contract as ``_ir_artifact_digest_8616``: value-deterministic pickle
-    of the frozen artifact tree; unpicklable content returns None so callers
-    fall back to the identity comparison.
+    This diagnostic never confers authority. Native pointer payloads raise
+    ValueError during pickling and leave the digest unavailable.
     """
     import pickle as _cse_pickle
 
@@ -695,7 +695,7 @@ def _ssa_artifact_digest_8616(artifact: object) -> str | None:
         return cached[1]
     try:
         digest = hashlib.sha256(_cse_pickle.dumps(artifact, protocol=5)).hexdigest()
-    except (_cse_pickle.PicklingError, TypeError, AttributeError, RecursionError):
+    except (_cse_pickle.PicklingError, ValueError, TypeError, AttributeError, RecursionError):
         return None
     if len(_SSA_ARTIFACT_DIGEST_MEMO_8616) > 16:
         _SSA_ARTIFACT_DIGEST_MEMO_8616.clear()

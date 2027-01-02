@@ -72,3 +72,36 @@ def test_store_path_creates_the_project_store() -> None:
     store = getattr(project, STORE_ATTRIBUTE)
     assert isinstance(store, dict) and len(store) == 1
     assert _scoped_projection_store_8616(project) is store
+
+
+def test_ssa_trace_digest_rejects_pointer_payloads():
+    """A native pointer cannot supply a repeatable SSA trace digest."""
+    import ctypes
+
+    from inertia.semantics.call_stack_effect_pipeline import _ssa_artifact_digest_8616
+
+    assert _ssa_artifact_digest_8616(ctypes.pointer(ctypes.c_int(1))) is None
+    left = _ssa_artifact_digest_8616(_projection(_source()).function_ssa)
+    assert left is not None and left == _ssa_artifact_digest_8616(_projection(_source()).function_ssa)
+
+
+def test_guarded_prefix_trace_preserves_replay(monkeypatch, tmp_path):
+    """Debug output must not change replay of a live scoped projection."""
+    from inertia.ir.guarded_boot_view import guarded_boot_worker_8616
+    from inertia.ir.native_import_surface_cache import native_import_request_8616
+    from tests.ir.test_declared_entry_pipeline_attach import _run_full_prefix
+    from tests.ir.test_raw_boot_call_prefix import PREFIX_CALLEE, _guarded_return_world
+
+    project, _, _, _ = _guarded_return_world(monkeypatch, with_arguments=True)
+    project.kb.functions.function(addr=PREFIX_CALLEE, create=True)
+    codegen = SimpleNamespace(cfunc=SimpleNamespace(addr=PREFIX_CALLEE), project=project)
+    trace = tmp_path / "passes.log"
+    with native_import_request_8616(), guarded_boot_worker_8616(project):
+        monkeypatch.delenv("INERTIA_DEBUG_PASS_TIMES", raising=False)
+        _run_full_prefix(project, codegen)
+        _run_full_prefix(project, codegen)
+        baseline = codegen._inertia_vex_ir_artifact
+        monkeypatch.setenv("INERTIA_DEBUG_PASS_TIMES", str(trace))
+        _run_full_prefix(project, codegen)
+        assert codegen._inertia_vex_ir_artifact == baseline
+        assert trace.stat().st_size > 0
