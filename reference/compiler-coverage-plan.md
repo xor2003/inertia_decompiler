@@ -89,6 +89,74 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP218 Guarded return stack positions, 2 January 2027
+
+2889ce980. A verified near return proves zero net SP change only
+when SS and the post-RET SP match the live frame. Consume that fact
+only for the current guarded source and the complete matching set of
+physical call sites. Keep the missing unconditional callee evidence.
+The caller owns cleanup. A changed source, missing return, different
+scope or stale jump table must revoke the projected positions.
+
+```sh
+PYTHON_JIT=1 nice -n10 .venv/bin/python -m pytest -q \
+  tests/ir/test_raw_boot_call_prefix.py -k guarded_stack_positions
+case_dir=.cache/gp218r-dos/dense_switch-msc51-small/case-000
+jq '.status, (.failure_diagnostics[] | select(.function_addr==4512) | .details.guarded_view),
+    .tail_validation.postprocess.summary_text' \
+    "$case_dir"/DENSW.attempt*/000011a0.result.json
+```
+
+The structuring fixture first lacked the guarded premise and then the
+call stack context. A separate negative test exposed stale source reuse.
+Both fixture variants passed in 10.46s on source. Focused suites passed
+421 on source (285.71s) and 421 compiled (253.40s). Startup architecture
+passed. Scoped lint-iteration exited 2 and ty exited 1 with 515 existing
+diagnostics. No new normalized diagnostics. Broad gates were not run.
+
+The compiled worker prefix on the retained DENSW EXE without a declaration
+prepared positions for all four sites in 59.60s. At 0x11c8, 0x11ee and
+0x1208 the projected delta was zero, argument extent and cleanup both
+two bytes. See .cache/agent-tool-output/cov-1224/gp218/real.json.
+
+The strict gp218r-dos suite exited 1 (155.80s wall). Original DOS
+returned 255, then decompilation exhausted its 120s limit before
+0x11a0 published a result. The saved 0x1110 still reports
+terminal_jump_selector_window_unproved. No strict acceptance.
+
+In gp218-dos with GP137 declared input, full_program conditional
+passed 255/255 (113.39s wall, suite exit 1). Both generated bodies
+were byte-identical to GP217. Three scalar calls remained. The
+dispatch comparison matched 16/16. Return, store and branch mutations
+failed behavior with 254, 2 and 1 respectively.
+
+The unchanged-budget gp218r-dos retry exited 1 (112.92s wall).
+Main stopped at the guarded return deadline after 52.60s, using
+115497/128000 units, with raw/normalized/classified/materialized/failure
+1/1/1/0/1. This is a resource refusal before structuring.
+The standalone CLI without the launch receipt has no proof of the
+boot entry. With the receipt but without worker transport it starts
+a second process and hit the 120s outer limit. A direct worker also
+needs its discovery evidence file. All three files captured from
+gp218r-dos were identical. For an isolated replay on this checkout use
+the saved command with a fresh output name and the original receipt.
+
+```sh
+R=$PWD
+G=$R/.cache/agent-tool-output/cov-1224/gp218
+P=$R/.venv/bin/python
+export PYTHON_JIT=1 PYTHONHASHSEED=0 PYTHONPATH=$R
+sed "s@/replay\\.@/retry-$$.@g" "$G/replay.sh" | bash
+```
+
+The transported replay took 115.60s wall and exited 0 with a
+validation_failed worker record (53.51s, parent deadline at
+106206/128000). Check replay.result.json, not the process exit code.
+The strict effect on postprocess remains unknown. Isolate repeated
+boot traversal during discovery and decompilation before another sweep.
+
+07:46:36 to 08:19:46 CET, 33m10s wall including build and replay waits.
+
 ### GP217 Carry a guarded return through the worker, 2 January 2027
 
 e04a4c02a. Start here for the integrated path. The GP216 probe checks

@@ -13581,3 +13581,13 @@ stack input positions. Check stack evidence from Semantics through
 lowering before any cleanup. The separate 0x1110 dispatcher still
 has unresolved selector control. The GP137 conditional round trip
 does not discharge either failure.
+
+### GP218 DENSW guarded entry deadline, 2 January 2027
+
+The IR guarded boot view ran out of time at return (115497/128000)
+on gp218r-dos and parent (106206/128000) in the direct worker.
+The prefix proves all three scoped deltas but does not test the
+complete lowering pass. Check repeated work between CLI preparation
+and the native entry request. Use the GP218 plan commands and require
+a fresh full result for 0x11a0 before closing the GP217 refusal.
+Independent 0x1110 selector coverage remains unresolved.

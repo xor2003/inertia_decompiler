@@ -8,6 +8,14 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP218 (2889ce980). Guarded call positions prepared on real DENSW at
+0x11c8/0x11ee/0x1208. Read the first plan entry for the unit reproducer
+and direct worker replay. Strict gp218f-dos timed out, gp218r-dos hit
+the guarded return deadline, and the isolated worker hit the parent
+deadline. Compare preparation before and after decompiling starts.
+Keep the original budgets. Recheck GP217 stack writes and postprocess
+once the guarded view completes. Conditional DOS and controls passed.
+
 GP217 (e04a4c02a). Integrated guarded entry, Clinic and semantic
 consumption. The first plan entry has the 11.46s unit reproducer
 and jq command. Read .cache/gp217f-dos/dense_switch-msc51-small/
