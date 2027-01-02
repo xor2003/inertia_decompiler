@@ -13518,3 +13518,14 @@ Require an authenticated handoff of the call's live selector and
 memory into the target proof before using the table. A single
 successful demand cannot certify the other two calls or an
 independent entry. Strict DOS acceptance remains outstanding.
+
+### GP212 Guarded transfer freshness and independent sibling demands
+
+The managed nested prefix now proves each DENSW call in separate
+traversals. A warm verdict previously survived mutation of a table
+word outside the linked caller boundaries. The guarded transfer
+now records the instructions and table words for live rechecking.
+See test_managed_switch_crosses_prior_call_once and the three
+call-*.json reports in gp212. Shared-request cost and the GP208
+independent worker refusal remain open. Require explicitly scoped
+authority at consumption, negative controls and strict DOS evidence.

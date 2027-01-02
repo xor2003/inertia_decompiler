@@ -8,6 +8,15 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP212 (91dd9bac3 plus test repair 5b26e1d4b). Follow the first
+plan entry. All three managed calls independently prove CS 0x110.
+The guard and table withdrawal controls pass. Native entry 0x11a0
+still refuses the first callee. 0x1110 has no independent witness.
+Next investigate sharing one authenticated parent and all three
+prefixes within the same traversal, then consume the live scope at
+worker intake. Keep explicit scope and unbound selector refusals.
+Do not infer program acceptance from the isolated requests.
+
 GP211 (15aca67fb). The first plan entry reproduces a complete
 managed 0x11a0 -> 0x11c8 demand, exit 0. See gp211/installed.json.
 CS is 0x110 at this particular CALL. Next bind the target 0x1110

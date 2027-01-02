@@ -89,6 +89,60 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP212 Managed DENSW siblings and guarded source withdrawal, 2 January 2027
+
+91dd9bac3. Evidence .cache/agent-tool-output/cov-1224/gp212/.
+Reproduce on the GP207f strict binary and its receipt. Run serially
+with separate requests. The three workloads do not share one budget.
+
+```sh
+case_dir=.cache/gp207f-dos/dense_switch-msc51-small/case-000
+for site in 0x11c8 0x11ee 0x1208
+do
+    PYTHON_JIT=1 nice -n10 .venv/bin/python -m tools.dev.repro_entry_projection \
+        "$case_dir/DENSW.EXE" "$case_dir"/*.kvikdos-launch.json 0x1110 \
+        --boot-managed --boot-caller 0x11a0 --boot-call "$site"
+done
+```
+
+The baseline second.json expired at 0x11ee after 51.79s. Unpublished
+prefixes now collect independent records, so the live chained census
+can validate earlier calls without recursively deriving the same
+caller. Preserve selector refusals for that census. In the installed
+call-*.json reports each request exits 0 with CS 0x110.
+
+| Site | Seconds | Units of 128000 | Raw / normalized / classified / materialized / failed | Guarded source count |
+| --- | ---: | ---: | --- | ---: |
+| 0x11c8 | 38.90 | 119248 | 1306 / 1306 / 1306 / 1306 / 0 | 179 |
+| 0x11ee | 38.74 | 119945 | 1411 / 1411 / 1411 / 1411 / 0 | 183 |
+| 0x1208 | 41.55 | 122394 | 1642 / 1642 / 1642 / 1642 / 0 | 190 |
+
+The regression first caught redundant re-entry and then stale
+in-traversal admission after a table mutation. Guarded traversals
+retain their native instructions and checked table words. Replay
+and enrolled verdicts require unchanged sources throughout linked
+scopes. Test a pre-dispatch table write, then separately mutate a
+guard instruction or a table byte after admission.
+
+355 main tests passed on source and Cython. Secondary source run
+500 passed, four skipped, six failures reproduced on the previous
+master. 5b26e1d4b corrected the scoped deadline double (8 passed).
+Final native secondary run 506 passed, four frozen CMP16S inputs
+skipped because the EXE and declaration are absent. Architecture
+fast passed. Scoped lint still reports the same 19 findings, ty the
+same 618 diagnostics. No broad pipeline acceptance.
+
+Independent --native-entry still refuses 0x11a0 at 0x11c8 and the
+0x1110 provisional inventory has no native entry witness. DOS in
+.cache/gp212-dos (113.91s) conditional full_program 255/255, three
+scalar calls, both generated bodies identical to GP211. dispatch
+16/16 matched (5.86s). RET 254, STORE 2 and BRANCH 1 each
+behavior_failed. Strict .cache/gp212f-dos (63.00s) decompile_failed,
+call_preservation_unproved and terminal_jump_selector_window_unproved.
+Both suite exits 1. No additional accepted cell.
+
+01:23:58 to 01:43:14 CET, 19m16s wall including build and replay waits.
+
 ### GP211 Complete a managed nested call before publication, 2 January 2027
 
 15aca67fb. GP209's managed demand now passes on installed master.
