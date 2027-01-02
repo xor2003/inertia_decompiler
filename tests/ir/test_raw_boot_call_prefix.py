@@ -1512,10 +1512,40 @@ def test_worker_guarded_view_owns_the_pending_bundle(monkeypatch):
         assert result.scope.chain.callee_artifact is bundle.artifact
         assert result.scope.chain.callee_boundary is boundary
         assert result.view.complete_for(result.scope)
+        from inertia.ir.entry_jump_domain import ScopedCallTargetStatus8616
+        from inertia.ir.entry_projection_mode import EntryProjectionMode8616, entry_projection_mode_for_scope_8616
+
+        cfg = result.view.cfg_projection_for(result.scope, mode=EntryProjectionMode8616.CALL_TARGETS)
+        assert cfg is not None
+        assert cfg.call_target_status is ScopedCallTargetStatus8616.ADMITTED, cfg.call_target_stats
+        assert len(cfg.call_targets) == 3
+        assert {(row.instruction.addr, row.target, row.next_addr) for row in cfg.call_targets} == {
+            (site, 0x1014, site + 3) for site in (0x1056, 0x1059, 0x105C)
+        }
+        assert all(row.scope is result.scope for row in cfg.call_targets)
+        assert not any(block.refusals for block in cfg.blocks)
+        assert entry_projection_mode_for_scope_8616(result.scope) is EntryProjectionMode8616.CALL_TARGETS
+        assert entry_projection_mode_for_scope_8616(result.scope.chain.parent) is EntryProjectionMode8616.CONTROL_ONLY
+        assert result.to_dict()["call_target_status"] is ScopedCallTargetStatus8616.ADMITTED
+        assert result.to_dict()["call_target_stats"] == cfg.call_target_stats.to_dict()
+        assert result.to_dict()["pending_blocks"] == ()
+        from inertia.ir.guarded_boot_view import _classify_projection
+
+        pending = {b.addr: b.refusals for b in bundle.artifact.blocks if b.refusals}
+        assert pending
+        partial = _classify_projection(result.scope, result.view, replace(cfg, pending=pending))
+        assert partial.status is GuardedBootStatus.PENDING_CONTROL
+        assert partial.pending_blocks == tuple(pending)
+        for invalid in (replace(cfg, call_targets=cfg.call_targets[:-1]),
+                        replace(cfg, call_target_status=ScopedCallTargetStatus8616.NOT_REQUESTED),
+                        replace(cfg, call_target_stats=replace(cfg.call_target_stats, failure_count=1))):
+            assert _classify_projection(result.scope, result.view, invalid).status is GuardedBootStatus.TARGETS_UNPROVED
         stale = replace(bundle, artifact=replace(bundle.artifact, blocks=bundle.artifact.blocks[:-1]))
         denied = prepare_guarded_boot_view_8616(project, source, boundary, stale)
         assert denied.status is GuardedBootStatus.STALE_BODY
         assert denied.scope is None and denied.view is None
+        project.loader.memory.store(0x1098, b"\xf4")
+        assert result.view.cfg_projection_for(result.scope, mode=EntryProjectionMode8616.CALL_TARGETS) is None
 
 
 def test_worker_guarded_view_keeps_deadline_stage_and_budget(monkeypatch):

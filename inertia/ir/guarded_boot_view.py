@@ -28,8 +28,9 @@ if TYPE_CHECKING:
     from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
 
     from .entry_domain_call_preservation import Real16InvocationSource8616
+    from .entry_jump_domain import EntryJumpDomainStats8616, ScopedCallTargetStatus8616
     from .real16_invocation_domain import Real16InvocationDomain8616
-    from .scoped_function_ir_view import ScopedFunctionIRView8616
+    from .scoped_function_ir_view import ScopedFunctionCFGProjection8616, ScopedFunctionIRView8616
     from .vex_import import RawIRFunctionImportBundle8616
 
 
@@ -43,6 +44,7 @@ class GuardedBootStage(StrEnum):
     PARENT = "parent"
     RETURN = "return"
     VIEW = "view"
+    PROJECTION = "projection"
 
 
 @dataclass
@@ -70,6 +72,8 @@ class GuardedBootStatus(StrEnum):
     RETURN_UNBOUND = "return_unbound"
     DEADLINE = "deadline"
     VIEW_REFUSED = "view_refused"
+    PENDING_CONTROL = "pending_control"
+    TARGETS_UNPROVED = "targets_unproved"
     APPLIED = "applied"
 
 
@@ -84,6 +88,9 @@ class GuardedBootView:
     stage: GuardedBootStage = GuardedBootStage.ENTRY
     shared_units: int = 0
     shared_limit: int | None = None
+    pending_blocks: tuple[int, ...] | None = None
+    target_status: ScopedCallTargetStatus8616 | None = None
+    target_stats: EntryJumpDomainStats8616 | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Expose jump counters and any outstanding target work separately."""
@@ -95,6 +102,9 @@ class GuardedBootView:
         }
         if self.view is not None and self.scope is not None:
             report.update(_scoped_view_refusal_details_8616(self.view, self.scope))
+        if self.target_stats is not None:
+            report.update(call_target_status=self.target_status, call_target_stats=self.target_stats.to_dict(),
+                          pending_blocks=self.pending_blocks)
         return report
 
 
@@ -146,12 +156,57 @@ def _prove_view(
         return GuardedBootView(GuardedBootStatus.RETURN_UNBOUND)
     if progress.expired():
         return GuardedBootView(GuardedBootStatus.DEADLINE)
+    return _apply_view(project, boundary, bundle, scope, progress)
+
+
+def _apply_view(
+    project: object, boundary: ExactFunctionRangeBoundary8616, bundle: RawIRFunctionImportBundle8616,
+    scope: Real16InvocationDomain8616, progress: _Progress,
+) -> GuardedBootView:
+    """Keep the initial control application separate from the consuming projection."""
     progress.stage = GuardedBootStage.VIEW
     view = vex_import.prove_scoped_x86_16_ir_function_view_8616(
         project, bundle, boundary, invocation_scope=scope,
     )
-    applied = view.failure is None and view.proof.stats.materialized_count > 0 and view.complete_for(scope)
-    return GuardedBootView(GuardedBootStatus.APPLIED if applied else GuardedBootStatus.VIEW_REFUSED, scope, view)
+    if view.failure is not None or not view.proof.stats.materialized_count:
+        return GuardedBootView(GuardedBootStatus.VIEW_REFUSED, scope, view)
+    if progress.expired():
+        return GuardedBootView(GuardedBootStatus.DEADLINE)
+    progress.stage = GuardedBootStage.PROJECTION
+    return _project_guarded_view(scope, view)
+
+
+def _project_guarded_view(
+    scope: Real16InvocationDomain8616, view: ScopedFunctionIRView8616,
+) -> GuardedBootView:
+    """Require fresh target admission and account for every residual block refusal."""
+    from .entry_projection_mode import entry_projection_mode_for_scope_8616
+
+    cfg = view.cfg_projection_for(scope, mode=entry_projection_mode_for_scope_8616(scope))
+    if cfg is None:
+        return GuardedBootView(GuardedBootStatus.VIEW_REFUSED, scope, view)
+    return _classify_projection(scope, view, cfg)
+
+
+def _classify_projection(
+    scope: Real16InvocationDomain8616, view: ScopedFunctionIRView8616, cfg: ScopedFunctionCFGProjection8616,
+) -> GuardedBootView:
+    """Classify a synchronous projection without retaining its single-use target records."""
+    from .entry_jump_domain import ScopedCallTargetStatus8616
+
+    stats = cfg.call_target_stats
+    count = len(cfg.call_targets)
+    complete = (stats.raw_fact_count == stats.normalized_fact_count == stats.classified_fact_count
+                == stats.materialized_count == count and count > 0 and stats.failure_count == 0)
+    pending = tuple(addr for addr, refusals in cfg.pending.items() if refusals)
+    if pending:
+        status = GuardedBootStatus.PENDING_CONTROL
+    elif cfg.call_target_status is not ScopedCallTargetStatus8616.ADMITTED or not complete:
+        status = GuardedBootStatus.TARGETS_UNPROVED
+    else:
+        status = GuardedBootStatus.APPLIED
+    return GuardedBootView(status, scope, view, pending_blocks=pending,
+                           target_status=cfg.call_target_status, target_stats=cfg.call_target_stats)
 
 
 @native_import_request_8616()
