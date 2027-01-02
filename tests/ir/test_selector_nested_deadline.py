@@ -39,6 +39,10 @@ def test_scoped_collection_inherits_deadline_and_restores_parent(monkeypatch, pa
         def __init__(self):
             self.records = ()
             self.attempted = False
+            self.path_result = None
+
+        def replay_segments(self, _head, _site, _target):
+            return frozenset()
 
         def declares_target(self, _target):
             return True
