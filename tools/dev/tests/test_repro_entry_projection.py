@@ -740,3 +740,18 @@ def test_boot_view_does_not_promote_a_bare_return(monkeypatch):
     details = evidence["scoped_view"]
     assert isinstance(details, dict)
     assert details["jump_stats"]["materialized_count"] == 0
+
+
+def test_boot_view_applies_the_guarded_caller_jump(monkeypatch):
+    """Exercise the CLI proof route on all three siblings without needing DOSBox."""
+    from tests.ir.test_raw_boot_call_prefix import HEAD, PREFIX_CALL, PREFIX_CALLEE, _guarded_return_world
+
+    project, _, _, _ = _guarded_return_world(monkeypatch)
+    status, evidence = probe.boot_call(project, HEAD, PREFIX_CALL, PREFIX_CALLEE, prove_return=True, prove_view=True)
+    assert status is probe.BootCallStatus.VIEW_APPLIED
+    assert evidence is not None
+    details = evidence["scoped_view"]
+    assert isinstance(details, dict)
+    assert details["proof_scope_is_consuming"] is True
+    assert details["jump_stats"]["materialized_count"] == 1
+    assert details["jump_stats"]["failure_count"] == 0

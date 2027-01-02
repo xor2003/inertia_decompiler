@@ -1428,6 +1428,17 @@ def test_managed_switch_crosses_prior_call_once(monkeypatch, switch, mutation):
         assert not prefix.complete
 
 
+def _guarded_return_world(monkeypatch):
+    """Build a loop with three separately authenticated guarded callsites."""
+    caller = bytes.fromhex("558bec83ec04 c746fc0000 eb03 ff46fc 837efc0c 7d0b e8bbff e8b8ff e8b5ff ebec 8be55dc3")
+    project, boundary, raw, boot = _prefix_world(
+        callee_code=caller, earlier_leaf=bytes.fromhex("558bec31c0e884005deb61"),
+        authenticated_memory=True, child_code=_VALID_SWITCH,
+    )
+    source = _install(monkeypatch, project, boundary, boot, nested_end=PREFIX_CALLEE + len(caller))
+    return project, boundary, raw, source
+
+
 def test_guarded_return_group_uses_one_live_census(monkeypatch):
     """One whole caller return must authenticate each sibling and revoke the group together."""
     from dataclasses import replace
@@ -1437,12 +1448,7 @@ def test_guarded_return_group_uses_one_live_census(monkeypatch):
     from inertia.ir.real16_invocation_domain import observe_invocation_censuses_8616
     from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
 
-    caller = bytes.fromhex("558bec83ec04 c746fc0000 eb03 ff46fc 837efc0c 7d0b e8bbff e8b8ff e8b5ff ebec 8be55dc3")
-    project, boundary, raw, boot = _prefix_world(
-        callee_code=caller, earlier_leaf=bytes.fromhex("558bec31c0e884005deb61"),
-        authenticated_memory=True, child_code=_VALID_SWITCH,
-    )
-    source = _install(monkeypatch, project, boundary, boot, nested_end=PREFIX_CALLEE + len(caller))
+    project, boundary, raw, source = _guarded_return_world(monkeypatch)
     resolver = _resolver(project)
     with declared_entry_dependency_traversal_scope_8616(), observe_invocation_censuses_8616() as rows:
         link = returns._descend(project, returns.RawBootCallRequest8616(source, PREFIX_CALL, ()), raw, boundary, resolver)
