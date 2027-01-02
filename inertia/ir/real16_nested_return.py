@@ -475,6 +475,7 @@ def _guarded_return_8616(
     evidence = domain.GuardedCallReturn8616(
         record.artifact.function_addr, site, record.target_addr, ctx.selector, frame.ip,
         live.inventory.table_addr, len(live.inventory.words),
+        net_sp_delta=0 if registers.get("ss") == frame.ss and registers.get("sp") == frame.sp + 2 else None,
     )
     if ctx.guarded_returns.setdefault(site, evidence) != evidence:
         return domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN

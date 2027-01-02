@@ -35,7 +35,7 @@ from inertia.alias.scoped_call_stack_context import (
     prove_scoped_call_stack_context_8616,
 )
 from inertia.ir.core import IRFunctionArtifact
-from inertia.ir.declared_entry_pipeline import DeclaredEntryPipeline8616
+from inertia.ir.declared_entry_pipeline import DeclaredEntryPipeline8616, GuardedBootEntry8616
 from inertia.ir.direct_evidence_deadline import deadline_reached_8616
 from inertia.ir.entry_domain_call_preservation import EntryDomainCallPreservation8616
 from inertia.ir.real16_invocation_domain import (
@@ -78,7 +78,7 @@ class _OverlayCodegenBoundary8616(Protocol):
     """Typed optional attachments on the third-party angr codegen object."""
 
     project: object
-    _inertia_declared_entry_pipeline_8616: DeclaredEntryPipeline8616 | None
+    _inertia_declared_entry_pipeline_8616: DeclaredEntryPipeline8616 | GuardedBootEntry8616 | None
     _inertia_call_semantic_projection_8616: CallSemanticProjection8616 | None
     _inertia_vex_ir_function_ssa: SSAFunctionArtifact | None
     _inertia_scoped_call_stack_overlay_8616: ScopedCallStackOverlay8616 | None
@@ -435,10 +435,31 @@ def _reproject_retained_overlay(
     return overlay
 
 
-def _declared_overlay(codegen: object, source: IRFunctionArtifact) -> ScopedCallStackOverlay8616 | None:
-    """Use an already completed root replay only on its original declared caller."""
+def _guarded_overlay(
+    codegen: object, source: IRFunctionArtifact, entry: GuardedBootEntry8616,
+) -> ScopedCallStackOverlay8616 | None:
+    """Project the proved return balance onto this codegen's semantic artifact only."""
+    boundary = cast(_OverlayCodegenBoundary8616, codegen)
+    projection = getattr(boundary, "_inertia_call_semantic_projection_8616", None)
+    raw = entry.bundle.artifact
+    if not entry.source_current(boundary.project) or not _solves_chain_bound_caller_8616(codegen, source, raw, projection):
+        return None
+    context = ScopedCallStackContext8616(
+        chain_artifact=raw, chain_projection=projection, universal_transfers=True, guarded_entry=entry,
+    )
+    if context.call_deltas_for(entry.scope, source) is None:
+        return None
+    overlay = ScopedCallStackOverlay8616(context, entry.scope, source)
+    retain_scoped_call_overlay_8616(codegen, overlay)
+    return overlay
+
+
+def _entry_overlay(codegen: object, source: IRFunctionArtifact) -> ScopedCallStackOverlay8616 | None:
+    """Consume a declared or launch-proven replay only on its own caller."""
     boundary = cast(_OverlayCodegenBoundary8616, codegen)
     pipeline = getattr(boundary, "_inertia_declared_entry_pipeline_8616", None)
+    if type(pipeline) is GuardedBootEntry8616:
+        return _guarded_overlay(codegen, source, pipeline)
     if type(pipeline) is not DeclaredEntryPipeline8616:
         return None
     scope = pipeline.selector_scope
@@ -487,7 +508,7 @@ def effective_scoped_call_inputs_8616(
         return scoped_context, scoped_caller_scope
     overlay = retained_scoped_call_overlay_8616(codegen, source)
     if overlay is None and scoped_context is None and scoped_caller_scope is None:
-        overlay = _reproject_retained_overlay(codegen, source) or _declared_overlay(codegen, source)
+        overlay = _reproject_retained_overlay(codegen, source) or _entry_overlay(codegen, source)
     if overlay is None:
         return None, None
     return overlay.context, overlay.caller_scope

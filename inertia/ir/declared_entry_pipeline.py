@@ -87,6 +87,7 @@ class GuardedBootEntry8616:
     bundle: RawIRFunctionImportBundle8616
     scope: Real16InvocationDomain8616
     view: ScopedFunctionIRView8616
+    premise: DeclaredEntryPremise8616 = field(default=DeclaredEntryPremise8616.PROVEN_CONDITIONAL, init=False)
 
     def source_current(self, project: object) -> bool:
         """Keep this input tied to the installed source and sole incoming native edge."""

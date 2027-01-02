@@ -481,7 +481,7 @@ def _prove_scoped_call_stack_position_under_traversal_8616(
                 ScopedCallStackPositionFailure8616.CONTEXT_UNBOUND,
                 caller_scope=caller_scope, context=context,
             )
-        coordinates = context.declared_coordinates(call) if context.declared_calls else None
+        coordinates = context.projected_coordinates(call)
         if coordinates is None:
             net, coordinates, transfer_failure = _universal_transfer_8616(call)
         else:

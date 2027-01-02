@@ -30,6 +30,7 @@ import cython
 
 from inertia.ir.call_stack_coordinates import CallStackCoordinateRefusal8616, IRCallStackCoordinates8616
 from inertia.ir.core import IRFunctionArtifact, IRInstr, IRValue, MemSpace
+from inertia.ir.declared_entry_pipeline import GuardedBootEntry8616
 from inertia.ir.declared_selector_invariant import DeclaredSelectorCallsite8616
 from inertia.ir.direct_evidence_deadline import deadline_reached_8616
 from inertia.ir.real16_invocation_domain import (
@@ -142,6 +143,8 @@ class ScopedCallStackContext8616:
     declared_calls: tuple[DeclaredSelectorCallsite8616, ...] = field(default=(), repr=False)
     declared_caller: Real16InvocationDomain8616 | None = field(default=None, repr=False)
 
+    guarded_entry: GuardedBootEntry8616 | None = field(default=None, repr=False)
+
     def same_declared_path(self, other: ScopedCallStackContext8616) -> bool:
         """Check the shared premise before independently proving a regenerated projection."""
         if (self.chain_artifact is None or self.chain_artifact is not other.chain_artifact
@@ -153,7 +156,16 @@ class ScopedCallStackContext8616:
                 and previous.path_binding is not None and previous.path_binding == current.path_binding
                 and previous.path_binding.current(current.project))
 
-    def declared_coordinates(self, call: IRInstr) -> IRCallStackCoordinates8616 | None:
+    def _missing_stack_proof(self, coords: IRCallStackCoordinates8616) -> bool:
+        """Allow only missing callee facts when the caller has independent argument evidence."""
+        missing = CallStackCoordinateRefusal8616.CALLEE_STACK_EFFECT_UNPROVEN
+        if coords.refusals == (missing,):
+            return True
+        return (self.guarded_entry is not None and coords.argument_top is not None
+                and coords.caller_cleanup_bytes == coords.argument_top.extent_bytes
+                and coords.refusals == (CallStackCoordinateRefusal8616.CALLEE_TERMINAL_EVIDENCE_INCOMPLETE, missing))
+
+    def _balanced_coordinates(self, call: IRInstr) -> IRCallStackCoordinates8616 | None:
         """Match one projected CALL with a balanced live frame, pending whole-map authentication."""
         effect = call.call_stack_effect
         coords = effect.stack_coordinates if effect is not None else None
@@ -162,7 +174,7 @@ class ScopedCallStackContext8616:
             return None
         if coords.callsite_addr != call.addr or coords.return_frame_bytes != 2:
             return None
-        if coords.refusals == (CallStackCoordinateRefusal8616.CALLEE_STACK_EFFECT_UNPROVEN,):
+        if self._missing_stack_proof(coords):
             if coords.net_sp_delta is not None or effect.net_stack_delta is not None:
                 return None
         else:
@@ -178,6 +190,13 @@ class ScopedCallStackContext8616:
         if (isinstance(target, IRValue) and target.space is MemSpace.CONST
                 and target.const != coords.target_addr):
             return None
+        return coords
+
+    def declared_coordinates(self, call: IRInstr) -> IRCallStackCoordinates8616 | None:
+        """Bind one declared call to its path-specific balanced frame."""
+        coords = self._balanced_coordinates(call)
+        if coords is None:
+            return None
         for edge in self.declared_calls:
             path = edge.scope.path_binding
             if (path is not None and edge.callsite_addr == call.addr and edge.target_addr == coords.target_addr
@@ -185,6 +204,51 @@ class ScopedCallStackContext8616:
                     and path.balanced_near_call(edge.callsite_addr, edge.target_addr, edge.next_addr)):
                 return coords
         return None
+
+    def projected_coordinates(self, call: IRInstr) -> IRCallStackCoordinates8616 | None:
+        """Match a candidate before the complete call map is authenticated."""
+        entry = self.guarded_entry
+        if entry is None:
+            return self.declared_coordinates(call) if self.declared_calls else None
+        coords = self._balanced_coordinates(call)
+        if coords is None:
+            return None
+        for edge in entry.scope.guarded_returns:
+            if (edge.callsite_addr == call.addr and edge.target_addr == coords.target_addr
+                    and (edge.selector << 4) + edge.return_ip == coords.return_addr
+                    and edge.net_sp_delta == 0):
+                return coords
+        return None
+
+    def _guarded_deltas(self, caller: Real16InvocationDomain8616, artifact: IRFunctionArtifact) -> dict[int, int] | None:
+        """Consume only balanced, replayed physical CALLs of the same guarded invocation."""
+        from inertia.ir.guarded_call_projection import guarded_call_records_8616
+
+        link = caller.chain
+        entry = self.guarded_entry
+        if entry is None or entry.scope is not caller or not entry.source_current(caller.project):
+            return None
+        if self.bindings or self.declared_calls:
+            return None
+        if (self.declared_caller is not None or type(link) is not Real16CallChainLink8616
+                or link.callee_artifact is not self.chain_artifact):
+            return None
+        records = guarded_call_records_8616(caller, link.callee_artifact, link.callee_boundary)
+        sites = {record.callsite_addr for record in records}
+        if not sites or len(sites) != len(caller.guarded_returns):
+            return None
+        return self._balanced_deltas(artifact, sites)
+
+    def _balanced_deltas(self, artifact: IRFunctionArtifact, sites: set[int]) -> dict[int, int] | None:
+        """Require a bijection between authenticated sites and projected balanced calls."""
+        result: dict[int, int] = {}
+        for block in artifact.blocks:
+            for row in block.instrs:
+                if row.op == "CALL" and row.addr is not None and row.addr in sites:
+                    if row.addr in result or self.projected_coordinates(row) is None:
+                        return None
+                    result[row.addr] = 0
+        return result if sites == result.keys() else None
 
     def _declared_deltas(self, caller: object, artifact: IRFunctionArtifact) -> dict[int, int] | None:
         """Rebind all native dependencies and refuse ambiguous physical rows atomically."""
@@ -202,14 +266,8 @@ class ScopedCallStackContext8616:
         sites = {edge.callsite_addr for edge in self.declared_calls if edge.scope is scope}
         if len(sites) != len(self.declared_calls):
             return None
-        result: dict[int, int] = {}
-        for block in artifact.blocks:
-            for row in block.instrs:
-                if row.op == "CALL" and row.addr is not None and row.addr in sites:
-                    if row.addr in result or self.declared_coordinates(row) is None:
-                        return None
-                    result[row.addr] = 0
-        if sites != result.keys():
+        result = self._balanced_deltas(artifact, sites)
+        if result is None:
             return None
         checks = consume_declared_selector_cs_preservation_batch_8616(scope.project, self.declared_calls)
         return result if isinstance(checks, tuple) and len(checks) == len(sites) and all(checks) else None
@@ -280,6 +338,8 @@ class ScopedCallStackContext8616:
             or self.expired_8616
         ):
             return None
+        if self.guarded_entry is not None:
+            return self._guarded_deltas(offered_caller_scope, artifact)
         if self.declared_calls:
             return self._declared_deltas(offered_caller_scope, artifact)
         bound = artifact if self.chain_artifact is None else self.chain_artifact

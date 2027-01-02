@@ -1428,9 +1428,14 @@ def test_managed_switch_crosses_prior_call_once(monkeypatch, switch, mutation):
         assert not prefix.complete
 
 
-def _guarded_return_world(monkeypatch):
+def _guarded_return_world(monkeypatch, *, with_arguments=False):
     """Build a loop with three separately authenticated guarded callsites."""
     caller = bytes.fromhex("558bec83ec04 c746fc0000 eb03 ff46fc 837efc0c 7d0b e8bbff e8b8ff e8b5ff ebec 8be55dc3")
+    if with_arguments:
+        caller = bytes.fromhex(
+            "558bec83ec04 c746fc0000 eb03 ff46fc 837efc0c 7d17 "
+            "50 e8baff 83c402 50 e8b3ff 83c402 50 e8acff 83c402 ebe0 8be55dc3"
+        )
     project, boundary, raw, boot = _prefix_world(
         callee_code=caller, earlier_leaf=bytes.fromhex("558bec31c0e884005deb61"),
         authenticated_memory=True, child_code=_VALID_SWITCH,
@@ -1632,3 +1637,52 @@ def test_guarded_boot_worker_ledger_is_lazy_shared_and_released(monkeypatch):
         assert not result.authenticate()
         raise RuntimeError("worker exit")
     assert active.get() is None
+
+
+@pytest.mark.parametrize("with_arguments", [True, False])
+def test_guarded_stack_positions_follow_live_return_evidence(monkeypatch, with_arguments):
+    """Use the semantic caller projection only while its guarded near returns are current."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from inertia.alias.scoped_call_stack_positions import prove_scoped_call_stack_position_8616
+    from inertia.ir.guarded_boot_view import guarded_boot_worker_8616
+    from inertia.ir.native_import_surface_cache import native_import_request_8616
+    from inertia.lowering.scoped_call_overlay import effective_scoped_call_inputs_8616
+    from tests.ir.test_declared_entry_pipeline_attach import _run_full_prefix
+
+    project, _, _, _ = _guarded_return_world(monkeypatch, with_arguments=with_arguments)
+    project.kb.functions.function(addr=PREFIX_CALLEE, create=True)
+    codegen = SimpleNamespace(cfunc=SimpleNamespace(addr=PREFIX_CALLEE), project=project)
+    with native_import_request_8616(), guarded_boot_worker_8616(project):
+        _run_full_prefix(project, codegen)
+        entry = codegen._inertia_declared_entry_pipeline_8616
+        assert all(edge.net_sp_delta == 0 for edge in entry.scope.guarded_returns)
+        assert project.kb.functions[PREFIX_CALLEE].info["x86_16_declared_entry"]["premise"] == "proven_conditional"
+        source = codegen._inertia_vex_ir_artifact
+        context, scope = effective_scoped_call_inputs_8616(codegen, source, None, None)
+        if not with_arguments:
+            assert (context, scope) == (None, None)
+            return
+        assert scope is entry.scope and context is not None
+        assert context.call_deltas_for(scope, source) == {0x1057: 0, 0x105E: 0, 0x1065: 0}
+        assert context.call_deltas_for(scope.chain.parent, source) is None
+
+        for block in source.blocks:
+            for index, row in enumerate(block.instrs):
+                if row.op == "CALL":
+                    position = prove_scoped_call_stack_position_8616(
+                        source, block.addr, index, scope, None, context=context,
+                    )
+                    assert position.failure is None, position.failure
+                    assert position.complete_for(scope, None)
+        edge, *others = scope.guarded_returns
+        changed = replace(scope, guarded_returns=(replace(edge, net_sp_delta=None), *others))
+        assert not changed.complete
+        assert replace(context, guarded_entry=replace(entry, scope=changed)).call_deltas_for(changed, source) is None
+        with monkeypatch.context() as swapped:
+            swapped.setattr(project, "_inertia_real16_invocation_source_8616", replace(entry.source))
+            assert context.call_deltas_for(scope, source) is None
+        assert context.call_deltas_for(scope, replace(source)) is None
+        project.loader.memory.store(0x1098, b"\xf4")
+        assert context.call_deltas_for(scope, source) is None

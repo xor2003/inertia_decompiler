@@ -707,7 +707,11 @@ class _BootEvidence8616:
 
 @dataclasses.dataclass(frozen=True)
 class GuardedCallReturn8616:
-    """A visited near CALL whose dispatch and return were checked in one census."""
+    """A visited near CALL with a checked dispatch, continuation and optional SP balance.
+
+    Zero net_sp_delta requires the live SS and SP after RET to match the
+    pre-CALL stack. Target admission alone gives no stack effect.
+    """
 
     caller_addr: int
     callsite_addr: int
@@ -716,6 +720,7 @@ class GuardedCallReturn8616:
     return_ip: int
     table_addr: int
     word_count: int
+    net_sp_delta: int | None = None
 
 
 @dataclasses.dataclass(frozen=True, )
