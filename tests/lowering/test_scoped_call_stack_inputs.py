@@ -1168,6 +1168,14 @@ def test_guarded_replay_requires_a_fresh_semantic_projection(monkeypatch: pytest
         assert lower_call_stack_inputs_8616(codegen).status is CallStackInputStatus8616.STABLE
         _run_full_prefix(project, codegen)
         assert codegen._inertia_declared_entry_pipeline_8616 is entry
+        # Validation can observe the restored prefix before the next lowering pass.
+        observed = validate_call_stack_inputs_8616(codegen, codegen.cfunc.statements)
+        assert not observed.issue_tokens(), observed.issues
+        assert observed.materialized_count == 3 and observed.scope_restricted
+        assert codegen._inertia_vex_ir_artifact is source
+        # With no retained projection, a genuine rebuild still needs fresh reproof.
+        del codegen._inertia_call_semantic_projection_8616
+        _run_full_prefix(project, codegen)
         regenerated = codegen._inertia_vex_ir_artifact
         assert regenerated is not source
         outcome = lower_call_stack_inputs_8616(codegen)
@@ -1177,3 +1185,44 @@ def test_guarded_replay_requires_a_fresh_semantic_projection(monkeypatch: pytest
         assert lower_call_stack_inputs_8616(codegen).status is CallStackInputStatus8616.STABLE
         codegen._inertia_vex_ir_artifact = replace(regenerated)
         assert lower_call_stack_inputs_8616(codegen).status is CallStackInputStatus8616.REFUSED
+
+
+@pytest.mark.parametrize("swap_source", (True, False), ids=("source", "attachment"))
+def test_guarded_restore_rechecks_after_authentication(monkeypatch: pytest.MonkeyPatch, swap_source: bool) -> None:
+    """A source or attachment swap during proof replay must abort before restoration."""
+    from inertia.ir.guarded_boot_view import guarded_boot_worker_8616
+    from inertia.ir.native_import_surface_cache import native_import_request_8616
+    from inertia.ir.vex_import import apply_x86_16_vex_ir_artifact
+    from inertia.semantics.call_stack_effect_pipeline import apply_x86_16_call_stack_effects_8616
+    from inertia.semantics.scoped_call_projection import ScopedCallSemanticInput8616
+    from tests.ir.test_declared_entry_pipeline_attach import _run_full_prefix
+    from tests.ir.test_raw_boot_call_prefix import PREFIX_CALLEE, _guarded_return_world
+
+    project, _, _, _ = _guarded_return_world(monkeypatch, with_arguments=True)
+    project.kb.functions.function(addr=PREFIX_CALLEE, create=True)
+    codegen = _caller_codegen(project, PREFIX_CALLEE)
+    with native_import_request_8616(), guarded_boot_worker_8616(project):
+        _run_full_prefix(project, codegen)
+        entry = codegen._inertia_declared_entry_pipeline_8616
+        semantic = codegen._inertia_vex_ir_artifact
+        apply_x86_16_vex_ir_artifact(project, codegen)
+        raw_ssa = codegen._inertia_vex_ir_function_ssa
+        assert codegen._inertia_vex_ir_artifact is entry.bundle.artifact
+        authenticate = ScopedCallSemanticInput8616.authenticates_outputs
+        checked = []
+
+        def swap_after_proof(*args):
+            assert authenticate(*args)
+            checked.append(True)
+            if swap_source:
+                monkeypatch.setattr(project, "_inertia_real16_invocation_source_8616", replace(entry.source))
+            else:
+                codegen._inertia_vex_ir_artifact = replace(entry.bundle.artifact)
+            return True
+
+        monkeypatch.setattr(ScopedCallSemanticInput8616, "authenticates_outputs", swap_after_proof)
+        with pytest.raises(PipelineHardError):
+            apply_x86_16_call_stack_effects_8616(project, codegen)
+        assert checked == [True]
+        assert codegen._inertia_vex_ir_artifact is not semantic
+        assert codegen._inertia_vex_ir_function_ssa is raw_ssa

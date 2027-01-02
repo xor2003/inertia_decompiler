@@ -480,7 +480,7 @@ def _native_attachment_seal_current_8616(
 @cython.ccall
 def _native_retained_entry_current_8616(
     boundary: _CodegenBoundary8616,
-    entry: NativeNearCallPipeline8616,
+    entry: NativeNearCallPipeline8616 | GuardedBootEntry8616,
     project: object,
 ) -> cython.bint:
     """Revalidate the constructor's native retained-entry and source chain.
@@ -490,9 +490,12 @@ def _native_retained_entry_current_8616(
     own consumption, so a reused projection is admitted only while the
     identical native premise remains installed.
     """
+    if _retained_input_8616(boundary) is not entry:
+        return False
+    if isinstance(entry, GuardedBootEntry8616):
+        return entry.source_current(project)
     return (
-        _retained_input_8616(boundary) is entry
-        and entry.scope.artifact is entry.bundle.artifact
+        entry.scope.artifact is entry.bundle.artifact
         and entry.view.near_call_scope is entry.scope
         and entry._source_current(project)
     )
@@ -501,7 +504,7 @@ def _native_retained_entry_current_8616(
 @cython.ccall
 def _scoped_reuse_context_current_8616(
     boundary: _CodegenBoundary8616,
-    entry: object,
+    entry: DeclaredEntryInput8616 | None,
     scoped: ScopedCallSemanticInput8616,
     source_ir: IRFunctionArtifact,
     *,
@@ -550,8 +553,10 @@ def _scoped_reuse_context_current_8616(
                 _rp_f.write("[pass] RP ctx-scope-view-differs scope=%s view=%s\n"
                             % (scoped.scope is entry.scope, scoped.view is entry.view))
         return False
-    return (type(entry) is not NativeNearCallPipeline8616
-            or _native_retained_entry_current_8616(boundary, entry, project))
+    return type(entry) is DeclaredEntryPipeline8616 or (
+        isinstance(entry, (NativeNearCallPipeline8616, GuardedBootEntry8616))
+        and _native_retained_entry_current_8616(boundary, entry, project)
+    )
 
 
 @cython.ccall
@@ -601,7 +606,7 @@ class _RetainedSemanticsAdmission8616:
 @cython.ccall
 def _admit_retained_projection_8616(
     boundary: _CodegenBoundary8616,
-    entry: object,
+    entry: DeclaredEntryInput8616 | None,
     projection: CallSemanticProjection8616,
     source_ir: IRFunctionArtifact,
     raw_ir: IRFunctionArtifact,
@@ -664,7 +669,7 @@ def _admit_retained_projection_8616(
             with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
                 _rp_f.write("[pass] RP admit-refused scoped-context entry=%s\n" % type(entry).__name__)
         return None
-    if type(entry) is not NativeNearCallPipeline8616:
+    if not isinstance(entry, (NativeNearCallPipeline8616, GuardedBootEntry8616)):
         return None if restore else _RetainedSemanticsAdmission8616(entry, None, False)
     try:
         seal = _capture_native_attachment_seal_8616(boundary)
@@ -920,7 +925,7 @@ def _reusable_projection_8616(
             layer="semantics",
         )
     entry = admission.entry
-    if type(entry) is NativeNearCallPipeline8616 and (
+    if isinstance(entry, (NativeNearCallPipeline8616, GuardedBootEntry8616)) and (
         admission.seal is None
         or not _native_retained_entry_current_8616(boundary, entry, project)
         or not _native_attachment_seal_current_8616(boundary, admission.seal)
