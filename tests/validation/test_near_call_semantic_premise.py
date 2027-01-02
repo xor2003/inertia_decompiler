@@ -145,3 +145,63 @@ def test_declared_projection_premise_authenticates_the_view_once_per_collect(
     replays.clear()
     assert collect_entry_premise_8616(project, codegen).status is EntryPremiseStatus8616.REFUSED
     assert replays and all(view is entry.view for view in replays)
+
+
+def test_guarded_boot_entry_premise_tracks_live_prefix(monkeypatch):
+    """A checked boot CALL stays conditional and replays its source and dispatch dependencies."""
+
+    from inertia.ir.guarded_boot_view import guarded_boot_worker_8616
+    from inertia.ir.native_import_surface_cache import native_import_request_8616
+    from inertia.validation.declared_entry_premise import (
+        entry_premise_cache_identity_8616,
+        valid_entry_premise_projection_8616,
+    )
+    from inertia.validation.tail_validation import (
+        collect_x86_16_tail_validation_summary,
+        compare_x86_16_tail_validation_summaries,
+        x86_16_tail_validation_result_passed,
+    )
+    from tests.ir.test_declared_entry_pipeline_attach import _run_full_prefix
+    from tests.ir.test_raw_boot_call_prefix import PREFIX_CALLEE, _guarded_return_world
+    from tests.lowering.test_scoped_call_stack_inputs import _caller_codegen
+
+    project, _, _, _ = _guarded_return_world(monkeypatch, with_arguments=True)
+    project.kb.functions.function(addr=PREFIX_CALLEE, create=True)
+    codegen = _caller_codegen(project, PREFIX_CALLEE)
+    with native_import_request_8616(), guarded_boot_worker_8616(project):
+        _run_full_prefix(project, codegen)
+        entry = codegen._inertia_declared_entry_pipeline_8616
+        state = codegen._inertia_segment_state_artifact
+        receipt = collect_entry_premise_8616(project, codegen)
+        assert receipt.status is EntryPremiseStatus8616.CONDITIONAL
+        data = receipt.to_dict()
+        assert valid_entry_premise_projection_8616(data)
+        assert data["payload"]["authority"] == "guarded_boot_call"
+        summary = collect_x86_16_tail_validation_summary(project, codegen)
+        compared = compare_x86_16_tail_validation_summaries(summary, summary)
+        assert compared["status"] == EntryPremiseStatus8616.CONDITIONAL
+        assert not x86_16_tail_validation_result_passed(compared)
+        assert "declaration" not in data["payload"]
+        assert len(data["payload"]["guarded_returns"]) == 3
+        data["payload"]["guarded_returns"].clear()
+        assert not valid_entry_premise_projection_8616(data)
+        assert collect_entry_premise_8616(project, codegen) == receipt
+        key = entry_premise_cache_identity_8616(codegen)
+        with monkeypatch.context() as other:
+            other.delattr(codegen, "_inertia_segment_state_artifact")
+            assert collect_entry_premise_8616(project, codegen).status is EntryPremiseStatus8616.REFUSED
+        with monkeypatch.context() as other:
+            other.setattr(codegen, "_inertia_segment_state_artifact", replace(state, invocation_scope=None, scoped_view=None))
+            assert collect_entry_premise_8616(project, codegen).status is EntryPremiseStatus8616.REFUSED
+        with monkeypatch.context() as other:
+            other.delattr(codegen, "_inertia_declared_entry_pipeline_8616")
+            assert entry_premise_cache_identity_8616(codegen) != key
+            assert collect_entry_premise_8616(project, codegen).status is EntryPremiseStatus8616.REFUSED
+        with monkeypatch.context() as other:
+            other.setattr(project, "_inertia_real16_invocation_source_8616", replace(entry.source))
+            assert collect_entry_premise_8616(project, codegen).status is EntryPremiseStatus8616.REFUSED
+        with monkeypatch.context() as other:
+            other.setattr(codegen, "_inertia_vex_ir_artifact", replace(codegen._inertia_vex_ir_artifact))
+            assert collect_entry_premise_8616(project, codegen).status is EntryPremiseStatus8616.REFUSED
+        project.loader.memory.store(0x1098, b"\xf4")
+        assert collect_entry_premise_8616(project, codegen).status is EntryPremiseStatus8616.REFUSED

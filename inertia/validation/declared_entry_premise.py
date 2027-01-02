@@ -17,13 +17,20 @@ import operator
 import os
 import time
 from enum import StrEnum
+from typing import cast
 
 import cython
 
 from inertia.ir.core import IRFunctionArtifact
 from inertia.ir.entry_projection_mode import EntryProjectionMode8616
 from inertia.ir.near_call_jump_scope import NearCallJumpScope8616
-from inertia.ir.real16_invocation_domain import DeclaredFunctionEntryLink8616, Real16InvocationKind8616
+from inertia.ir.real16_invocation_domain import (
+    DeclaredFunctionEntryLink8616,
+    Real16CallChainLink8616,
+    Real16InvocationAssumption8616,
+    Real16InvocationDomain8616,
+    Real16InvocationKind8616,
+)
 from inertia.ir.scoped_function_ir_view import ScopedFunctionIRView8616
 from inertia.ir.scoped_indirect_target_view import ScopedIndirectTargetView8616
 from inertia.ir.segment_state import SegmentStateArtifact
@@ -51,6 +58,7 @@ class EntryPremiseAuthority8616(StrEnum):
     """Distinct authority retained by a conditional native-entry receipt."""
 
     NATIVE_NEAR_CALL = 'native_near_call'
+    GUARDED_BOOT_CALL = 'guarded_boot_call'
 
 
 class SourceBindingStatus8616(StrEnum):
@@ -84,8 +92,8 @@ class EntryPremiseReceipt8616:
     """Immutable canonical projection of one freshly authenticated scope."""
 
     status: EntryPremiseStatus8616
-    payload_json: object
-    digest: object
+    payload_json: str
+    digest: str
 
     def to_dict(self) -> dict[str, object]:
         """Serialize detached data; this operation performs no proof replay."""
@@ -154,6 +162,56 @@ def _view_consumed_by_projection_8616(
     )
 
 
+def _domain_payload_8616(scope: Real16InvocationDomain8616) -> dict[str, object]:
+    """Retain the domain coordinates independently of their entry authority."""
+    return {
+        'kind': scope.kind.value, 'source_sha256': scope.source_sha256,
+        'callsite_addr': scope.callsite_addr,
+        'entry_segment': scope.entry_segment, 'entry_offset': scope.entry_offset,
+        'stack_segment': scope.stack_segment, 'stack_offset': scope.stack_offset,
+        'minimum_selector': scope.minimum_selector, 'maximum_selector': scope.maximum_selector,
+        'path_block_addrs': list(cast(tuple[int, ...], scope.path_block_addrs)),
+        'assumptions': [item.value for item in cast(tuple[Real16InvocationAssumption8616, ...], scope.assumptions)],
+    }
+
+
+def _guarded_boot_premise_8616(
+    project: object, codegen: object, state: object, refused: EntryPremiseReceipt8616,
+) -> EntryPremiseReceipt8616:
+    """Require the actual boot edge and consumption of this exact guarded view."""
+    from inertia.ir.declared_entry_pipeline import GuardedBootEntry8616
+
+    entry = getattr(codegen, '_inertia_declared_entry_pipeline_8616', None)
+    if not isinstance(state, SegmentStateArtifact) or state.near_call_scope is not None:
+        return refused
+    scope = state.invocation_scope
+    if not isinstance(scope, Real16InvocationDomain8616) or scope.kind is not Real16InvocationKind8616.CALL_CHAINED:
+        return refused
+    if (type(entry) is not GuardedBootEntry8616 or entry.scope is not scope
+            or entry.view is not state.scoped_view or entry.bundle.artifact is not state.source_artifact
+            or not entry.source_current(project)):
+        return refused
+    link = scope.chain
+    if (type(link) is not Real16CallChainLink8616
+            or link.parent.kind is not Real16InvocationKind8616.RAW_BOOT_ENTRY_PATH
+            or not scope.guarded_returns):
+        return refused
+    binding = _codegen_source_bound_8616(project, codegen, state)
+    if binding.status is SourceBindingStatus8616.REFUSED:
+        return refused
+    if not _view_consumed_by_projection_8616(binding, entry.view, scope) and not entry.view.complete_for(scope):
+        return refused
+    return _receipt(EntryPremiseStatus8616.CONDITIONAL, {
+        'authority': EntryPremiseAuthority8616.GUARDED_BOOT_CALL.value,
+        'domain': _domain_payload_8616(scope),
+        'boot': _domain_payload_8616(link.parent),
+        'incoming': {'caller': entry.incoming.caller_start, 'callsite': entry.incoming.callsite_addr,
+                     'target': entry.incoming.target_addr},
+        'guarded_returns': [dataclasses.asdict(edge) for edge in scope.guarded_returns],
+        'boundary': {'start': entry.view.boundary.addr, 'size': entry.view.boundary.size},
+    })
+
+
 @cython.ccall
 def collect_entry_premise_8616(project: object, codegen: object) -> EntryPremiseReceipt8616 | None:
     """Authenticate attached scoped state once; never discover ambient declarations.
@@ -163,25 +221,34 @@ def collect_entry_premise_8616(project: object, codegen: object) -> EntryPremise
     replayed again for it. Raw input, and every other binding, authenticates
     the view itself.
     """
-    scope: object
     state: object
-    view: object
     # Codegen is the dynamic third-party AST boundary.
     state = getattr(codegen, '_inertia_segment_state_artifact', None)
     refused = _receipt(EntryPremiseStatus8616.REFUSED, {'reason': 'entry_scope_unbound'})
+    from inertia.ir.declared_entry_pipeline import GuardedBootEntry8616
+
+    if isinstance(getattr(codegen, '_inertia_declared_entry_pipeline_8616', None), GuardedBootEntry8616):
+        return _guarded_boot_premise_8616(project, codegen, state, refused)
     if state is None:
         return None
     if not isinstance(state, SegmentStateArtifact):
         return refused
     if state.near_call_scope is not None:
         return _collect_near_call_premise_8616(project, codegen, state)
+    return _collect_declared_premise_8616(project, codegen, state, refused)
+
+
+def _collect_declared_premise_8616(
+    project: object, codegen: object, state: SegmentStateArtifact, refused: EntryPremiseReceipt8616,
+) -> EntryPremiseReceipt8616 | None:
+    """Validate a declaration against the consumed projection or its native view."""
     scope = state.invocation_scope
     view = state.scoped_view
     if scope is None and view is None:
-        return refused if state.summary.get('scoped_view_bound') else None
+        return refused if not isinstance(state.summary, dict) or state.summary.get('scoped_view_bound') else None
     # A declared entry whose conditional indirect edge closed its surface
     # carries the indirect-target view; it reauthenticates the same way.
-    if scope is None or not isinstance(
+    if not isinstance(scope, Real16InvocationDomain8616) or not isinstance(
         view, (ScopedFunctionIRView8616, ScopedIndirectTargetView8616)
     ):
         return refused
@@ -210,15 +277,7 @@ def collect_entry_premise_8616(project: object, codegen: object) -> EntryPremise
         return refused
     payload: dict[str, object] = {
         'declaration': link.admission.to_dict(),
-        'domain': {
-            'kind': scope.kind.value, 'source_sha256': scope.source_sha256,
-            'callsite_addr': scope.callsite_addr,
-            'entry_segment': scope.entry_segment, 'entry_offset': scope.entry_offset,
-            'stack_segment': scope.stack_segment, 'stack_offset': scope.stack_offset,
-            'minimum_selector': scope.minimum_selector, 'maximum_selector': scope.maximum_selector,
-            'path_block_addrs': list(scope.path_block_addrs),
-            'assumptions': [item.value for item in iter(scope.assumptions)],
-        },
+        'domain': _domain_payload_8616(scope),
         'boundary': {'start': link.boundary.addr, 'size': link.boundary.size},
     }
     return _receipt(EntryPremiseStatus8616.CONDITIONAL, payload)
@@ -284,6 +343,11 @@ def valid_entry_premise_projection_8616(value: object) -> cython.bint:
     if operator.eq(payload.get('authority'), EntryPremiseAuthority8616.NATIVE_NEAR_CALL):
         if not isinstance(payload.get('near_call'), dict):
             return False
+    elif operator.eq(payload.get('authority'), EntryPremiseAuthority8616.GUARDED_BOOT_CALL):
+        if (not isinstance(payload.get('boot'), dict) or not isinstance(payload.get('domain'), dict)
+                or not isinstance(payload.get('incoming'), dict) or not isinstance(payload.get('guarded_returns'), list)
+                or not payload['guarded_returns']):
+            return False
     elif not isinstance(payload.get('declaration'), dict):
         return False
     encoded = json.dumps(payload, sort_keys=True, separators=(',', ':'))
@@ -333,6 +397,14 @@ def entry_premise_cache_identity_8616(codegen: object) -> object:
         'failure': scope.failure.value if scope.failure else None,
         'path': list(scope.path_block_addrs),
     }
+    if scope.kind is Real16InvocationKind8616.CALL_CHAINED:
+        from inertia.ir.declared_entry_pipeline import GuardedBootEntry8616
+
+        entry = getattr(codegen, '_inertia_declared_entry_pipeline_8616', None)
+        result['authority'] = EntryPremiseAuthority8616.GUARDED_BOOT_CALL.value
+        result['entry_bound'] = (type(entry) is GuardedBootEntry8616 and entry.scope is scope
+                                 and entry.view is view and entry.bundle.artifact is state.source_artifact)
+        result['guarded_returns'] = [dataclasses.asdict(edge) for edge in scope.guarded_returns]
     if isinstance(scope.chain, DeclaredFunctionEntryLink8616):
         result['declaration'] = scope.chain.admission.to_dict()
     return result
