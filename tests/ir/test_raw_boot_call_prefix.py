@@ -1369,3 +1369,33 @@ def test_managed_parent_requires_same_live_traversal(monkeypatch):
         assert any(row.function_addr == HEAD and row.callsite_addr == CALLSITE for row in rows)
         project.loader.memory.store(PREFIX_CALLEE, b"\xf4")
         assert request() is None
+
+
+def test_managed_nested_site_needs_no_publication(monkeypatch):
+    """A prefix to the first CALL cannot grant registration to a two-call body."""
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    project, boundary, _, boot = _prefix_world(child_code=bytes.fromhex("e8bdff e8baff c3"))
+    source = _install(monkeypatch, project, boundary, boot)
+    with declared_entry_dependency_traversal_scope_8616():
+        child = owner._registered_invocation_premise_8616(
+            project, 0x1080, 0x1080, source, owner._PremiseResolution8616(),
+        )
+        assert child is not None and child.complete
+        registered = owner.registered_function_ir_artifact_8616(project, 0x1080)
+        assert registered.failure is owner.FunctionIRArtifactFailure8616.NOT_REGISTERED
+        project.loader.memory.store(PREFIX_CALLEE, b"\xf4")
+        assert not child.complete
+
+
+def test_managed_nested_site_keeps_unproved_predecessor(monkeypatch):
+    """A demand for the middle CALL still crosses the unmapped first callee."""
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    project, boundary, _, boot = _prefix_world(child_code=bytes.fromhex("e87d00 e8baff e8b7ff c3"))
+    source = _install(monkeypatch, project, boundary, boot)
+    with declared_entry_dependency_traversal_scope_8616():
+        child = owner._registered_invocation_premise_8616(
+            project, 0x1080, 0x1083, source, owner._PremiseResolution8616(),
+        )
+        assert child is None

@@ -172,7 +172,7 @@ def test_records_only_for_parent_retry(
         pending_targets=(),
         function_entries=(),
     )
-    monkeypatch.setattr(resolver, "registered_function_ir_artifact_8616", lambda *a: SimpleNamespace(verdict=resolver.FunctionIRArtifactVerdict8616.PROVEN, artifact=artifact))
+    monkeypatch.setattr(resolver, "registered_function_ir_artifact_8616", lambda *a: SimpleNamespace(verdict=resolver.FunctionIRArtifactVerdict8616.PROVEN, artifact=artifact, failure=None))
     monkeypatch.setattr(resolver, "_exact_boundary_for_8616", lambda *a: boundary)
     monkeypatch.setattr(resolver, "prove_ir_boundary_coverage_8616", lambda *a: coverage)
 

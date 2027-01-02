@@ -2044,7 +2044,50 @@ def _resolve_registered_surface_8616(
         return boot_premise
     if boot_status is _RawBootPremiseStatus8616.REFUSED:
         return None
+    if boot_premise is None:
+        scoped = _unpublished_call_prefix_8616(project, head_addr, callsite_addr, source, resolution)
+        if _resolution_deadline_expired_8616(project, resolution.deadline):
+            return None
+        if scoped is not None:
+            return scoped
     return _registered_surface_premise_8616(project, head_addr, callsite_addr, source, resolution)
+
+
+def _unpublished_call_prefix_8616(
+    project: object, head_addr: int, callsite_addr: int,
+    source: Real16InvocationSource8616, resolution: _PremiseResolution8616,
+) -> Real16InvocationDomain8616 | None:
+    """Try a scoped nested CALL before publishing a missing multi-call body.
+
+    Publication collects every sibling and can spend the traversal budget
+    proving calls outside the requested prefix. Keep the entire native CFG
+    for the chained census. Only its prior CALL records are requested here.
+    """
+    from .native_import_surface_cache import native_import_request_8616
+    from .real16_invocation_domain import real16_native_census_import_8616
+
+    rows = source.callsite_index.for_target(head_addr)
+    if len(rows) != 1 or rows[0].caller_start == head_addr:
+        return None
+    registered = registered_function_ir_artifact_8616(project, head_addr)
+    if registered.failure is not FunctionIRArtifactFailure8616.NOT_REGISTERED:
+        return None
+    boundary = _exact_boundary_for_8616(project, head_addr)
+    if boundary is None or boundary.addr != head_addr or boundary.project is not project:
+        return None
+    with native_import_request_8616():
+        artifact = real16_native_census_import_8616(project, boundary)
+        if artifact is None or _resolution_deadline_expired_8616(project, resolution.deadline):
+            return None
+        calls = {row.addr for block in artifact.blocks for row in block.instrs if row.op == "CALL"}
+        if callsite_addr not in calls or len(calls) < 2:
+            return None
+        records = _prefix_records_8616(project, artifact, boundary, callsite_addr, resolution)
+        if _resolution_deadline_expired_8616(project, resolution.deadline):
+            return None
+        return _edge_invocation_premise_8616(
+            project, source, rows[0], callsite_addr, artifact, boundary, None, records, resolution,
+        )
 
 
 @cython.ccall
