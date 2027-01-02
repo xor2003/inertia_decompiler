@@ -2361,16 +2361,23 @@ def _prove_scoped_x86_16_ir_function_view_8616(
     invocation_resolver: Callable[
         [int], Real16InvocationDomain8616 | None
     ] | None = None
+    from .real16_invocation_domain import Real16InvocationDomain8616 as InvocationDomain
     if (
-        invocation_scope is not None
+        type(invocation_scope) is InvocationDomain
         and boundary.project is project
         and operator.eq(boundary.addr, artifact.function_addr)
     ):
+        if invocation_scope.guarded_returns and call_preservations is None:
+            call_preservations = invocation_scope.entry_call_preservations
         records = (
             _scoped_call_preservations_8616(project, artifact, boundary)
             if call_preservations is None
             else call_preservations
         )
+        if invocation_scope.guarded_returns:
+            from .guarded_call_projection import guarded_call_records_8616
+
+            records = (*records, *guarded_call_records_8616(invocation_scope, artifact, boundary))
         # The consuming premise must anchor the identical raw artifact
         # object the offered entry owns; deriving it over any rebuilt
         # surface would produce a scope no supplied entry can match.

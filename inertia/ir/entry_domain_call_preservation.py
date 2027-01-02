@@ -155,6 +155,7 @@ if TYPE_CHECKING:
     from .near_return_continuation_view import ScopedNearReturnContinuationView8616
     from .real16_invocation_domain import (
         DeclaredFunctionEntryLink8616,
+        GuardedCallReturn8616,
         Real16CallInvocation8616,
         Real16InvocationDomain8616,
         _DeclaredInvocationConstruction8616,
@@ -431,6 +432,7 @@ class EntryDomainCallPreservation8616:
     invocation_scope: Real16InvocationDomain8616 | None = None
     selector_binding: DeclaredSelectorCallsite8616 | None = None
     helper_evidence: CompilerHelperEvidence8616 | None = None
+    guarded_return: GuardedCallReturn8616 | None = None
 
     @property
     def selector_projection(self) -> DeclaredSelectorCallsite8616 | None:
@@ -506,6 +508,10 @@ class EntryDomainCallPreservation8616:
         required: object
         from .real16_invocation_domain import same_real16_entry_scope_8616
 
+        if self.guarded_return is not None:
+            from .guarded_call_projection import guarded_return_current_8616
+
+            return guarded_return_current_8616(self, invocation_scope)
         if self.selector_projection is not None:
             if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
                 import sys as _sys
@@ -540,6 +546,8 @@ class EntryDomainCallPreservation8616:
         """Project retained effects under the separately authenticated domain."""
         if not self.complete_for(invocation_scope):
             return ()
+        if self.guarded_return is not None:
+            return ("cs",)
         if self.callee is None:
             # The matched probe template writes no segment register.
             return SEGMENT_REGISTERS if self.helper_evidence is not None else ()
@@ -549,6 +557,7 @@ class EntryDomainCallPreservation8616:
         """Serialize the callsite evidence record for diagnostics."""
         return {
             "callsite_addr": self.callsite_addr,
+            **({"guarded_return": dataclasses.asdict(self.guarded_return)} if self.guarded_return is not None else {}),
             "target_addr": self.target_addr,
             "block_addr": self.block.addr,
             "failure": None if self.failure is None else self.failure.value,

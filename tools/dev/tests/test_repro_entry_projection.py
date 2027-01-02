@@ -708,3 +708,35 @@ def test_managed_caller_cli_binds_nested_site(tmp_path, monkeypatch, capsys):
     argv[-2] = hex(root)
     assert probe.main() == 1
     assert json.loads(capsys.readouterr().out)["boot_call"]["status"] == probe.BootCallStatus.EDGE_MISMATCH
+
+
+def test_boot_view_requires_return_and_retains_parent_refusal(tmp_path, monkeypatch, capsys):
+    """CLI mode validation and earlier failures survive the added view check."""
+    import json
+    import sys
+
+    binary, receipt, root = _boot_launch(tmp_path, bytes.fromhex("e80100c3 e80100c3 c3"))
+    argv = ["repro", str(binary), str(receipt), hex(root + 4), "--boot-call", hex(root), "--boot-view"]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as error:
+        probe.main()
+    assert error.value.code == 2
+    argv.append("--boot-return")
+    assert probe.main() == 1
+    report = json.loads(capsys.readouterr().out)["boot_call"]
+    assert report["status"] == probe.BootCallStatus.PARENT_UNBOUND
+    assert report["return"]["scoped_view"] == {}
+
+
+def test_boot_view_does_not_promote_a_bare_return(monkeypatch):
+    """A proven RET alone cannot certify a scoped jump application."""
+    from tests.ir.test_raw_boot_call_prefix import HEAD, PREFIX_CALL, _install, _prefix_world
+
+    project, boundary, _, boot = _prefix_world(returns=True, nested=True)
+    _install(monkeypatch, project, boundary, boot)
+    status, evidence = probe.boot_call(project, HEAD, PREFIX_CALL, 0x1040, prove_return=True, prove_view=True)
+    assert status is probe.BootCallStatus.VIEW_REFUSED
+    assert evidence is not None
+    details = evidence["scoped_view"]
+    assert isinstance(details, dict)
+    assert details["jump_stats"]["materialized_count"] == 0

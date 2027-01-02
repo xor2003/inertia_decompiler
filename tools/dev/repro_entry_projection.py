@@ -40,8 +40,12 @@ from tools.dosunit.catalog.real16_kvikdos_input import read_project_input
 if TYPE_CHECKING:
     from angr import Project
 
-    from inertia.frontend.x86_16.frontend_direct_callsite_index import DecodedDirectCallsite8616
+    from inertia.frontend.x86_16.frontend_direct_callsite_index import (
+        DecodedDirectCallsite8616,
+        DirectCallTargetResolver8616,
+    )
     from inertia.ir.entry_domain_call_preservation import Real16InvocationSource8616
+    from inertia.ir.real16_invocation_domain import Real16CallChainLink8616
     from inertia.validation.declared_entry_premise import EntryPremiseReceipt8616
 
 
@@ -204,6 +208,8 @@ class BootCallStatus(StrEnum):
     CHILD_BOUND = "child_bound"
     CHILD_PREFIX_PROVED = "child_prefix_proved"
     RETURN_PROVED = "return_proved"
+    VIEW_APPLIED = "view_applied"
+    VIEW_REFUSED = "view_refused"
     PARENT_UNBOUND = "parent_unbound"
     PREFIX_UNBOUND = "prefix_unbound"
     CONTINUATION_PROVED = "continuation_proved"
@@ -244,6 +250,7 @@ class BootReturnProbe:
 def _boot_return_status(
     project: Project, root: int, source: Real16InvocationSource8616, site: int, child_site: int | None,
     with_prefix: bool, child_prefix: bool = False,
+    view_evidence: dict[str, object] | None = None,
 ) -> BootReturnProbe:
     """Prove the whole return or isolate a single child inside the worker's request ledger.
 
@@ -269,15 +276,41 @@ def _boot_return_status(
                 ))
 
         mark(BootWorkStage.START)
-        status, prior = _prove_boot_return_status(project, root, source, site, child_site, with_prefix, mark, child_prefix)
+        status, prior = _prove_boot_return_status(project, root, source, site, child_site, with_prefix, mark, child_prefix, view_evidence)
         mark(BootWorkStage.FINISH)
         expired = deadline_reached_8616(traversal.effective_census_deadline_8616)
         return BootReturnProbe(status, prior, expired, tuple(checkpoints))
 
 
+def _boot_view_status(
+    project: Project, link: Real16CallChainLink8616, resolver: DirectCallTargetResolver8616,
+    evidence: dict[str, object],
+) -> BootCallStatus:
+    """Check jump transport on the very bundle authenticated by the return."""
+    from dataclasses import replace
+
+    from inertia.ir import declared_entry_pipeline, real16_boot_return, vex_import
+
+    bundle = vex_import.raw_x86_16_function_bundle_8616(project, link.callee_boundary)
+    bound = replace(link, callee_artifact=bundle.artifact)
+    scope = real16_boot_return.prove_nested_boot_return_8616(project, bound, resolver)
+    if scope is None:
+        return BootCallStatus.REFUSED
+    view = vex_import.prove_scoped_x86_16_ir_function_view_8616(
+        project, bundle, link.callee_boundary, invocation_scope=scope,
+    )
+    evidence.update(declared_entry_pipeline._scoped_view_refusal_details_8616(view, scope))
+    if not view.proof.stats.materialized_count:
+        return BootCallStatus.VIEW_REFUSED
+    if view.failure is not None or not view.complete_for(scope):
+        return BootCallStatus.VIEW_REFUSED
+    return BootCallStatus.VIEW_APPLIED
+
+
 def _prove_boot_return_status(
     project: Project, root: int, source: Real16InvocationSource8616, site: int, child_site: int | None,
     with_prefix: bool, mark: Callable[[BootWorkStage], None], child_prefix: bool = False,
+    view_evidence: dict[str, object] | None = None,
 ) -> tuple[BootCallStatus, tuple[int, ...]]:
     """Prove the whole return or isolate a single child with optional authenticated caller records."""
     from inertia.ir import entry_domain_call_preservation as owner
@@ -303,6 +336,8 @@ def _prove_boot_return_status(
     if link is None:
         return BootCallStatus.PARENT_UNBOUND, sites
     if child_site is None:
+        if view_evidence is not None:
+            return _boot_view_status(project, link, resolver, view_evidence), sites
         domain = returns.prove_nested_boot_return_8616(project, link, resolver)
         return (BootCallStatus.RETURN_PROVED if domain is not None else BootCallStatus.REFUSED), sites
     if child_prefix:
@@ -482,10 +517,12 @@ def _independent_child(
 
 def _isolated_boot_mode(
     independent_child: int | None, child_site: int | None, prove_return: bool, managed: bool,
-    continuation: bool, with_prefix: bool, child_prefix: bool,
+    continuation: bool, with_prefix: bool, child_prefix: bool, prove_view: bool = False,
 ) -> bool:
     """Reject incompatible probe modes before acquiring evidence."""
     isolated = prove_return or child_site is not None
+    if prove_view and not prove_return:
+        raise ValueError("Boot view requires return proof")
     if (sum((independent_child is not None, child_site is not None, prove_return, managed, continuation)) > 1
             or (with_prefix and not isolated) or (child_prefix and child_site is None)):
         raise ValueError("Select one boot probe mode and use each prefix with its corresponding boot probe")
@@ -497,6 +534,7 @@ def boot_call(
     project: Project, root: int, site: int, target: int, *, child_site: int | None = None,
     prove_return: bool = False, managed: bool = False, with_prefix: bool = False, continuation: bool = False,
     child_prefix: bool = False, independent_child: int | None = None,
+    prove_view: bool = False,
 ) -> tuple[BootCallStatus, dict[str, object] | None]:
     """Probe raw startup or run the managed intake with its preceding call records."""
     from inertia.ir.entry_domain_call_preservation import (
@@ -508,7 +546,7 @@ def boot_call(
     )
 
     isolated = _isolated_boot_mode(
-        independent_child, child_site, prove_return, managed, continuation, with_prefix, child_prefix,
+        independent_child, child_site, prove_return, managed, continuation, with_prefix, child_prefix, prove_view,
     )
     source = _invocation_premise_source_8616(project)
     if source is None:
@@ -523,10 +561,12 @@ def boot_call(
     if managed:
         return _managed_boot_call(project, root, site, source)
     if isolated:
+        view_evidence: dict[str, object] | None = {} if prove_view else None
         with observe_invocation_censuses_8616() as rows:
-            result = _boot_return_status(project, root, source, site, child_site, with_prefix, child_prefix)
+            result = _boot_return_status(project, root, source, site, child_site, with_prefix, child_prefix, view_evidence)
         evidence: dict[str, object] = {
             "child_site": child_site, "census_summary": census_summary(rows),
+            **({"scoped_view": view_evidence} if view_evidence is not None else {}),
             **({"child_prefix_only": True} if child_prefix else {}),
             "censuses": [asdict(row) for row in rows],
         }
@@ -573,6 +613,7 @@ def _parse_args() -> argparse.Namespace:
                            help="Check indirect return candidates under the CALL premise only. No caller replay.")
     boot_mode.add_argument("--boot-managed", action="store_true",
                            help="Resolve the requested call through worker intake with preceding call records.")
+    parser.add_argument("--boot-view", action="store_true", help="Require scoped jump application after --boot-return")
     boot_mode.add_argument("--boot-return", action="store_true",
                            help="Replay the complete boot callee return with its ordered sibling records.")
     boot_mode.add_argument("--boot-independent-child", type=lambda value: int(value, 0), metavar="SITE",
@@ -590,6 +631,8 @@ def _parse_args() -> argparse.Namespace:
         parser.error("--boot-caller requires --boot-managed")
     if args.boot_child_prefix and args.boot_child is None:
         parser.error("--boot-child-prefix requires --boot-child")
+    if args.boot_view and not args.boot_return:
+        parser.error("--boot-view requires --boot-return")
     if args.boot_with_prefix and not (args.boot_return or args.boot_child is not None):
         parser.error("--boot-with-prefix requires --boot-return or --boot-child")
     if args.boot_independent_child is not None and args.boot_call is None:
@@ -638,12 +681,12 @@ def main() -> int:
         status, domain = boot_call(
             project, caller, args.boot_call, args.address,
             independent_child=args.boot_independent_child, continuation=args.boot_continuation, child_site=args.boot_child, child_prefix=args.boot_child_prefix,
-            prove_return=args.boot_return, managed=args.boot_managed, with_prefix=args.boot_with_prefix,
+            prove_view=args.boot_view, prove_return=args.boot_return, managed=args.boot_managed, with_prefix=args.boot_with_prefix,
         )
         field = _boot_evidence_field(args)
         result = {"status": status, "site": args.boot_call, "root": boot.entry.linear(), "caller": caller, field: domain}
         print(json.dumps({**context, "elapsed_s": perf_counter() - started, "boot_call": result}, sort_keys=True))
-        return int(status not in (BootCallStatus.INDEPENDENT_RECORD_PROVED, BootCallStatus.PROVED, BootCallStatus.CHILD_BOUND, BootCallStatus.RETURN_PROVED,
+        return int(status not in (BootCallStatus.VIEW_APPLIED, BootCallStatus.INDEPENDENT_RECORD_PROVED, BootCallStatus.PROVED, BootCallStatus.CHILD_BOUND, BootCallStatus.RETURN_PROVED,
                                   BootCallStatus.CHILD_PREFIX_PROVED, BootCallStatus.CONTINUATION_PROVED))
     if args.call_path:
         from inertia.ir.declared_call_path import replay_call_path_head_8616

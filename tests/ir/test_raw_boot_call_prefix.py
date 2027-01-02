@@ -1433,6 +1433,7 @@ def test_guarded_return_group_uses_one_live_census(monkeypatch):
     from dataclasses import replace
 
     from inertia.ir import real16_boot_return as returns
+    from inertia.ir import vex_import
     from inertia.ir.real16_invocation_domain import observe_invocation_censuses_8616
     from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
 
@@ -1446,6 +1447,8 @@ def test_guarded_return_group_uses_one_live_census(monkeypatch):
     with declared_entry_dependency_traversal_scope_8616(), observe_invocation_censuses_8616() as rows:
         link = returns._descend(project, returns.RawBootCallRequest8616(source, PREFIX_CALL, ()), raw, boundary, resolver)
         assert link is not None
+        bundle = vex_import._import_raw_x86_16_function_bundle_8616(project, link.callee_boundary)
+        link = replace(link, callee_artifact=bundle.artifact)
         scope = returns.prove_nested_boot_return_8616(project, link, resolver)
         assert scope is not None and scope.complete
         sites = (0x1056, 0x1059, 0x105C)
@@ -1459,6 +1462,26 @@ def test_guarded_return_group_uses_one_live_census(monkeypatch):
         assert not scope.guarded_call_returns_8616(0x1014, (*sites, sites[0]))
         assert not scope.guarded_call_returns_8616(0x1015, sites)
         assert not scope.guarded_call_returns_8616(0x1014, (*sites, 0x104F))
+        view = vex_import.prove_scoped_x86_16_ir_function_view_8616(
+            project, bundle, link.callee_boundary, invocation_scope=scope,
+        )
+        assert view.failure is None, view.failure
+        assert view.proof.invocation_scope is scope
+        assert view.complete_for(scope)
+        from inertia.ir.guarded_call_projection import guarded_call_records_8616
+
+        records = guarded_call_records_8616(scope, bundle.artifact, link.callee_boundary)
+        assert {record.callsite_addr for record in records} == set(sites)
+        record = records[0]
+        assert record.preserved_registers_for(scope) == ("cs",)
+        assert not record.complete and not record.complete_for(link.parent)
+        assert not replace(record, target_addr=0x1015).complete_for(scope)
+        assert not replace(record, instruction=records[1].instruction).complete_for(scope)
+        assert not replace(record, guarded_return=group[1]).complete_for(scope)
+        assert not replace(record, materialized_count=0).complete_for(scope)
+        assert not replace(record, failure_count=1).complete_for(scope)
+        assert not guarded_call_records_8616(scope, replace(bundle.artifact), link.callee_boundary)
         assert not replace(scope, guarded_returns=group[:-1]).complete
         project.loader.memory.store(0x1098, b"\xf4")
         assert not scope.guarded_call_returns_8616(0x1014, sites)
+        assert not record.complete_for(scope)
