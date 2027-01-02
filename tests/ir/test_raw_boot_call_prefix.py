@@ -1491,3 +1491,52 @@ def test_guarded_return_group_uses_one_live_census(monkeypatch):
         project.loader.memory.store(0x1098, b"\xf4")
         assert not scope.guarded_call_returns_8616(0x1014, sites)
         assert not record.complete_for(scope)
+
+
+def test_worker_guarded_view_owns_the_pending_bundle(monkeypatch):
+    """A worker-supplied body must be authenticated before the guarded CALLs apply."""
+    from dataclasses import replace
+
+    from inertia.ir import vex_import
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    project, _, _, source = _guarded_return_world(monkeypatch)
+    boundary = owner._exact_boundary_for_8616(project, PREFIX_CALLEE)
+    assert boundary is not None
+    bundle = vex_import.raw_x86_16_function_bundle_8616(project, boundary)
+    from inertia.ir.guarded_boot_view import GuardedBootStatus, prepare_guarded_boot_view_8616
+
+    with declared_entry_dependency_traversal_scope_8616():
+        result = prepare_guarded_boot_view_8616(project, source, boundary, bundle)
+        assert result.status is GuardedBootStatus.APPLIED
+        assert result.scope.chain.callee_artifact is bundle.artifact
+        assert result.scope.chain.callee_boundary is boundary
+        assert result.view.complete_for(result.scope)
+        stale = replace(bundle, artifact=replace(bundle.artifact, blocks=bundle.artifact.blocks[:-1]))
+        denied = prepare_guarded_boot_view_8616(project, source, boundary, stale)
+        assert denied.status is GuardedBootStatus.STALE_BODY
+        assert denied.scope is None and denied.view is None
+
+
+def test_worker_guarded_view_keeps_deadline_stage_and_budget(monkeypatch):
+    """An expired caller budget must stop before reconstruction and retain its actual owner."""
+    from dataclasses import replace
+
+    from inertia.ir import vex_import
+    from inertia.ir.guarded_boot_view import GuardedBootStatus, prepare_guarded_boot_view_8616
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    project, _, _, source = _guarded_return_world(monkeypatch)
+    boundary = owner._exact_boundary_for_8616(project, PREFIX_CALLEE)
+    bundle = vex_import.raw_x86_16_function_bundle_8616(project, boundary)
+    changed = prepare_guarded_boot_view_8616(project, replace(source), boundary, bundle)
+    assert changed.status is GuardedBootStatus.SOURCE_CHANGED
+    with declared_entry_dependency_traversal_scope_8616() as traversal:
+        monkeypatch.setattr("inertia.ir.direct_evidence_deadline.deadline_reached_8616", lambda deadline: True)
+        result = prepare_guarded_boot_view_8616(project, source, boundary, bundle)
+        assert result.status is GuardedBootStatus.DEADLINE
+        report = result.to_dict()
+        assert report["stage"] == "raw_body"
+        assert report["shared_units"] == traversal.census_work_units
+        assert report["shared_limit"] == traversal.census_work_limit
+        assert result.scope is None and result.view is None

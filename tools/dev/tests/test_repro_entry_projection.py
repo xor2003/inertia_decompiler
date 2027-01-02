@@ -755,3 +755,32 @@ def test_boot_view_applies_the_guarded_caller_jump(monkeypatch):
     assert details["proof_scope_is_consuming"] is True
     assert details["jump_stats"]["materialized_count"] == 1
     assert details["jump_stats"]["failure_count"] == 0
+
+
+def test_guarded_entry_probe_derives_boot_site_without_declaring_it(monkeypatch):
+    """Find a native incoming row and keep its conditional application distinct from admission."""
+    from tests.ir.test_raw_boot_call_prefix import PREFIX_CALLEE, _guarded_return_world
+
+    project, _, _, _ = _guarded_return_world(monkeypatch)
+    status, report = probe.native_entry(project, PREFIX_CALLEE, 0x100, guarded=True)
+    assert status is probe.NativeEntryStatus.GUARDED_VIEW
+    assert status is not probe.NativeEntryStatus.PREPARED
+    details = report["guarded_view"]
+    assert isinstance(details, dict)
+    assert details["jump_stats"]["materialized_count"] == 1
+    assert details["proof_scope_is_consuming"]
+
+
+def test_guarded_entry_cli_refuses_two_launch_calls(tmp_path, monkeypatch, capsys):
+    """Choosing the first of two encoded callers would erase the other entry state."""
+    import json
+    import sys
+
+    from inertia.ir.guarded_boot_view import GuardedBootStatus
+
+    binary, receipt, root = _boot_launch(tmp_path, bytes.fromhex("e80500 e80200 c390 c3"))
+    monkeypatch.setattr(sys, "argv", ["repro", str(binary), str(receipt), hex(root + 8), "--guarded-entry"])
+    assert probe.main() == 1
+    report = json.loads(capsys.readouterr().out)["native_entry"]
+    assert [row["site"] for row in report["incoming"]] == [root, root + 3]
+    assert report["guarded_view"]["status"] == GuardedBootStatus.ENTRY_UNBOUND

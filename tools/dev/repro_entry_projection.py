@@ -356,6 +356,7 @@ class NativeEntryStatus(StrEnum):
     PROVISIONAL = "provisional"
     REFUSED = "refused"
     PREPARED = "prepared"
+    GUARDED_VIEW = "guarded_view"
 
 
 def _near_window(
@@ -380,7 +381,7 @@ def _near_window(
 
 
 def native_entry(
-    project: Project, address: int, selector: int,
+    project: Project, address: int, selector: int, *, guarded: bool = False,
 ) -> tuple[NativeEntryStatus, dict[str, object]]:
     """Reproduce worker preparation and isolate missing switch witnesses without accepting provisional edges."""
     from inertia.frontend.x86_16.frontend_function_boundary import mapped_entry_function_boundary_8616
@@ -396,6 +397,17 @@ def native_entry(
         return NativeEntryStatus.NO_INCOMING, {}
     report: dict[str, object] = {"incoming": [_near_window(source, row, address) for row in rows]}
     boundary = owner._exact_boundary_for_8616(project, address)
+    if guarded:
+        from inertia.ir.guarded_boot_view import GuardedBootStatus, prepare_guarded_boot_view_8616
+        from inertia.ir.vex_import import raw_x86_16_function_bundle_8616
+
+        if boundary is None:
+            return NativeEntryStatus.NO_BOUNDARY, report
+        bundle = raw_x86_16_function_bundle_8616(project, boundary)
+        proof = prepare_guarded_boot_view_8616(project, source, boundary, bundle)
+        report["guarded_view"] = proof.to_dict()
+        status = NativeEntryStatus.GUARDED_VIEW if proof.status is GuardedBootStatus.APPLIED else NativeEntryStatus.REFUSED
+        return status, report
     if boundary is None:
         edges = mapped_switch_edges_8616(project, address, selector)
         report.update(selector_hypothesis=selector, provisional_edges=len(edges))
@@ -594,6 +606,8 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("declaration", type=Path)
     parser.add_argument("address", type=lambda value: int(value, 0))
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--guarded-entry", action="store_true",
+                      help="Check one launch-bound scoped jump view on the native worker bundle.")
     mode.add_argument("--native-entry", action="store_true",
                       help="Check indexed near CALL windows and worker preparation without boot replay.")
     mode.add_argument("--boot-call", type=lambda value: int(value, 0), metavar="SITE",
@@ -671,11 +685,11 @@ def main() -> int:
         "declaration": str(args.declaration), "declaration_sha256": declaration_digest,
         "address": args.address,
     }
-    if args.native_entry:
-        verdict, report = native_entry(project, args.address, boot.entry.segment)
+    if args.native_entry or args.guarded_entry:
+        verdict, report = native_entry(project, args.address, boot.entry.segment, guarded=args.guarded_entry)
         result = {"status": verdict, **report}
         print(json.dumps({**context, "elapsed_s": perf_counter() - started, "native_entry": result}, sort_keys=True))
-        return 0 if verdict is NativeEntryStatus.PREPARED else 1
+        return 0 if verdict in (NativeEntryStatus.PREPARED, NativeEntryStatus.GUARDED_VIEW) else 1
     if args.boot_call is not None:
         caller = boot.entry.linear() if args.boot_caller is None else args.boot_caller
         status, domain = boot_call(
