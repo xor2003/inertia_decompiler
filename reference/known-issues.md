@@ -13508,3 +13508,13 @@ current imports. During 0x11a0 publication, 0x11ee now exhausts
 shared work after a successful 0x11c8 census. See GP210 in the plan.
 Investigate the importer and entry_domain_call_preservation together.
 A complete live 0x11c8 demand and strict worker replay remain open.
+
+### GP211 Managed demand passes, independent near entry remains open
+
+The managed GP210 0x11c8 demand now passes in the launch scope
+without first publishing the entire enclosing caller. installed.json
+under gp211 records CS 0x110. The GP208 native probes still refuse.
+Require an authenticated handoff of the call's live selector and
+memory into the target proof before using the table. A single
+successful demand cannot certify the other two calls or an
+independent entry. Strict DOS acceptance remains outstanding.

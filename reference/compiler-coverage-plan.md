@@ -89,6 +89,52 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP211 Complete a managed nested call before publication, 2 January 2027
+
+15aca67fb. GP209's managed demand now passes on installed master.
+Reproduce from the repository root with the GP207f strict input.
+
+```sh
+case_dir=.cache/gp207f-dos/dense_switch-msc51-small/case-000
+PYTHON_JIT=1 nice -n10 .venv/bin/python -m tools.dev.repro_entry_projection \
+    "$case_dir/DENSW.EXE" "$case_dir"/*.kvikdos-launch.json 0x1110 \
+    --boot-managed --boot-caller 0x11a0 --boot-call 0x11c8
+```
+
+.cache/agent-tool-output/cov-1224/gp211/installed.json exit 0,
+38.28s, proved, 119224/128000 units. Raw/normalized/classified/
+materialized/failed at 0x11c8 are 1306/1306/1306/1306/0.
+The live call row has CS 0x110. The independent --native-entry
+probes on that input still reject 0x11a0 at call_preservation_unproved
+(1.31s) and 0x1110 at the boundary witness (0.18s). The latter
+admits a selector range of 0 through 0x111 across three calls.
+
+When the raw boot route has no premise and a multi-call caller
+is absent from the registry with a unique incoming edge, try its
+chained proof inside one native import request. Retain the full
+native CFG and use the existing ancestry calculation for prior
+records. A successful prefix grants no registration. An unproved
+preceding callee still refuses. Preserve the prior fallback on
+missing evidence and the original deadline.
+
+Red regression observed a published body on the parent. Initial
+selection exposed four failures. Restricted the new route to absent
+boot premises and supplied the missing registry failure field in a
+test double. Source 184 passed, final Cython 352 passed plus 280
+related tests passing separately. Scoped lint and architecture fast
+passed. ty still has the same 148 diagnostics. GP210's hard gate
+remains open. No broad pipeline acceptance.
+
+DOS .cache/gp211-dos (92.49s) conditional full_program 255/255.
+Both bodies match GP210 byte for byte, three scalar calls retained,
+dispatch 16/16 matched (56.04s under contention). RET 254, STORE 2
+and BRANCH 1 each behavior_failed. Strict .cache/gp211f-dos
+(86.01s) decompile_failed, call_preservation_unproved and
+terminal_jump_selector_window_unproved. Both suite exits 1.
+No new accepted cell.
+
+01:07:51 to 01:23:40 CET, 15m49s wall including build and replay waits.
+
 ### GP210 Reuse the boot parent across sibling calls, 2 January 2027
 
 bf7eb4952. Repeat GP209's --boot-managed --boot-caller command.

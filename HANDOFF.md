@@ -8,6 +8,14 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP211 (15aca67fb). The first plan entry reproduces a complete
+managed 0x11a0 -> 0x11c8 demand, exit 0. See gp211/installed.json.
+CS is 0x110 at this particular CALL. Next bind the target 0x1110
+to this live call and its memory through existing scoped controls.
+Do not project it onto sibling calls or the independent selector
+window. GP208 native refusals persist (gp211/0x11a0.json and
+0x1110.json). Test byte and authority withdrawal before DOS replay.
+
 GP210 (bf7eb4952). Run GP209's --boot-managed --boot-caller command.
 gp210/installed.json and post.trace show the first 0x11c8 passes
 and a sibling 0x11ee exhausts work during publication. Next test a
