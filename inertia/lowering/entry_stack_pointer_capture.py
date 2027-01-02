@@ -538,7 +538,13 @@ def _reproject_capture_use(
         return _replace_expired_capture_use(use, source, context, caller)
     same_bindings = (bool(context.bindings) and context.bindings is old.context.bindings
                      and context.chain_artifact is old.context.chain_artifact)
-    if not same_bindings and not old.context.same_declared_path(context):
+    # A guarded entry survives semantic regeneration while the source-bound
+    # overlays change. Both position proofs below still authenticate their
+    # own projection and the live return map.
+    same_guard = (context.guarded_entry is not None
+                  and context.guarded_entry is old.context.guarded_entry
+                  and context.chain_artifact is old.context.chain_artifact)
+    if not (same_bindings or same_guard or old.context.same_declared_path(context)):
         return use
     if old.proof is None or old.position_for(old.caller_scope, old.callee_scope) != old.proof:
         return use

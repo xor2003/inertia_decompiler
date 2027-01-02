@@ -168,6 +168,26 @@ def _domains(
     }
 
 
+def _caller_codegen(project: angr.Project, address: int) -> SimpleNamespace:
+    """Build the shared mutable C tree with its actual function address."""
+    counter = count()
+    codegen = SimpleNamespace(
+        project=project, next_node_idx=lambda: next(counter),
+        next_ident=lambda name: name, display_vvar_ids=False,
+        cstyle_null_cmp=False, stmt_comments={}, expr_comments={},
+        display_block_addrs=False, use_compound_assignments=False,
+        prettify_thiscall=False, show_casts=True, const_formats={},
+        max_str_len=2048, kb=project.kb,
+        default_simtype_from_bits=lambda bits, signed=False: None,
+    )
+    root = c.CStatements([], codegen=codegen)
+    codegen.cfunc = SimpleNamespace(
+        addr=address, statements=root, variables_in_use={},
+        variable_manager=project.kb.variables[address], refresh=lambda: None)
+    codegen._variables_in_use = codegen.cfunc.variables_in_use
+    return codegen
+
+
 def _world(ax_seed: int, *, two_calls: bool = False) -> _ScopedWorld:
     """Declared world with context, codegen and bound C calls."""
     parts = build_scoped_stack_parts_8616(ax_seed, CALLEE_LOOP, two_calls=two_calls)
@@ -185,21 +205,9 @@ def _world(ax_seed: int, *, two_calls: bool = False) -> _ScopedWorld:
     context = prove_scoped_call_stack_context_8616(bindings)
     assert context is not None
     project = cast(angr.Project, parts["project"])
-    counter = count()
-    codegen = SimpleNamespace(
-        project=project, next_node_idx=lambda: next(counter),
-        next_ident=lambda name: name, display_vvar_ids=False,
-        cstyle_null_cmp=False, stmt_comments={}, expr_comments={},
-        display_block_addrs=False, use_compound_assignments=False,
-        prettify_thiscall=False, show_casts=True, const_formats={},
-        max_str_len=2048, kb=project.kb, _func=None,
-        default_simtype_from_bits=lambda bits, signed=False: None,
-    )
-    root = c.CStatements([], codegen=codegen)
-    codegen.cfunc = SimpleNamespace(
-        addr=CALLER, statements=root, variables_in_use={},
-        variable_manager=project.kb.variables[CALLER], refresh=lambda: None)
-    codegen._variables_in_use = codegen.cfunc.variables_in_use
+    codegen = _caller_codegen(project, CALLER)
+    codegen._func = None
+    root = codegen.cfunc.statements
     codegen._inertia_vex_ir_artifact = artifact
     calls: list[Any] = []
     for site in domains:
@@ -1134,3 +1142,38 @@ def test_snapshot_replays_shared_scope_once_per_observation(monkeypatch: pytest.
     assert second.complete and second.snapshot is not None
     assert len(visits) == 2
     assert second.snapshot.digest != first.snapshot.digest
+
+
+def test_guarded_replay_requires_a_fresh_semantic_projection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Revalidate the same guarded calls across prefix runs, rejecting an unbound clone."""
+    from inertia.ir.guarded_boot_view import guarded_boot_worker_8616
+    from inertia.ir.native_import_surface_cache import native_import_request_8616
+    from tests.ir.test_declared_entry_pipeline_attach import _run_full_prefix
+    from tests.ir.test_raw_boot_call_prefix import PREFIX_CALLEE, _guarded_return_world
+
+    project, _, _, _ = _guarded_return_world(monkeypatch, with_arguments=True)
+    project.kb.functions.function(addr=PREFIX_CALLEE, create=True)
+    codegen = _caller_codegen(project, PREFIX_CALLEE)
+    with native_import_request_8616(), guarded_boot_worker_8616(project):
+        _run_full_prefix(project, codegen)
+        source = codegen._inertia_vex_ir_artifact
+        entry = codegen._inertia_declared_entry_pipeline_8616
+        for edge in entry.scope.guarded_returns:
+            target = Function(project.kb.functions, edge.target_addr, name="callee")
+            target.prototype = SimTypeFunction([], SimTypeShort(False)).with_arch(project.arch)
+            call = c.CFunctionCall("callee", target, [], tags={"ins_addr": edge.callsite_addr}, codegen=codegen)
+            codegen.cfunc.statements.statements.append(c.CExpressionStatement(call, codegen=codegen))
+        assert lower_call_stack_inputs_8616(codegen).status is CallStackInputStatus8616.MATERIALIZED
+        assert len(_wrappers(codegen)) == 3
+        assert lower_call_stack_inputs_8616(codegen).status is CallStackInputStatus8616.STABLE
+        _run_full_prefix(project, codegen)
+        assert codegen._inertia_declared_entry_pipeline_8616 is entry
+        regenerated = codegen._inertia_vex_ir_artifact
+        assert regenerated is not source
+        outcome = lower_call_stack_inputs_8616(codegen)
+        assert outcome.status is not CallStackInputStatus8616.REFUSED, outcome.to_dict()
+        assert outcome.stats.materialized_count == 3
+        assert len(_wrappers(codegen)) == 3
+        assert lower_call_stack_inputs_8616(codegen).status is CallStackInputStatus8616.STABLE
+        codegen._inertia_vex_ir_artifact = replace(regenerated)
+        assert lower_call_stack_inputs_8616(codegen).status is CallStackInputStatus8616.REFUSED
