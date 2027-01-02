@@ -89,6 +89,61 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP217 Carry a guarded return through the worker, 2 January 2027
+
+e04a4c02a. Start here for the integrated path. The GP216 probe checks
+only the projection. For the next failure read the saved strict result
+before running another cell. Keep the original input and proof budgets.
+
+```sh
+PYTHON_JIT=1 nice -n10 .venv/bin/python -m pytest -q \
+  tests/ir/test_raw_boot_call_prefix.py \
+  tests/frontend/test_x86_16_clinic_scoped_control.py \
+  tests/cli/test_function_native_request.py \
+  -k 'pending_worker_consumes or guarded_boot or guarded_traversal'
+case_dir=.cache/gp217f-dos/dense_switch-msc51-small/case-000
+jq '{status, payload, tail_validation, partial_payload}' \
+  "$case_dir"/DENSW.attempt*/000011a0.result.json
+```
+
+The small caller previously failed native entry preparation. Only an
+unresolved callee in the ordinary near CALL preservation proof can now
+try a guarded boot input. GuardedBootEntry8616 retains the exact incoming
+edge, source and raw body with an invocation-specific view. Clinic checks
+them before partition and transport. A foreign source cannot modify its
+graph. Reuse and call semantics reject changed table bytes. No declaration,
+registry publication or unrestricted register theorem is created.
+
+The real worker needed one bounded proof across input and consumption.
+Separate traversals reproduced scoped_view_refused (1/1/0/0/1) after a
+successful preparation. Sharing consumed 125158/128000 units and reached
+ScopedCallSemanticInput8616. The worker now starts the launch traversal
+lazily for that project and releases it even on exceptions. Nested
+consumers inherit deadlines. A scoped coverage refusal now carries its
+typed cause and all five counts. See .cache/agent-tool-output/cov-1224/gp217/
+(red, cred, cov.log, shared.log, details_red, finalshort, cy).
+
+407 tests passed with six rebuilt Cython modules. Startup architecture
+passed. Scoped lint remains red on prior diagnostics. The ty run across
+the changed production files retained 385 diagnostics. No new diagnostics
+in the normalized comparison against the prior files (the narrower
+non-CLI ty selection fell from 105 to 72). No repository-wide gates run.
+
+Strict gp217f-dos, 108.65s, decompile_failed, exit 1. The original
+call_preservation_unproved refusal is gone. 0x11a0 reached partial C
+and validation_failed in 57.42s. Three scalar calls to sub_1110 survive
+with local_2 set to the loop index, 12 and 0xfffd as in DENSW.C.
+Structuring still changes SS:BP-2, -4 and -6, conditions and control
+flow. Postprocess refuses unproved call stack input positions. The
+dispatcher at 0x1110 still has terminal_jump_selector_window_unproved.
+No function or matrix promotion.
+
+GP137 supplemental gp217-dos, 89.16s, full_program conditional 255/255,
+suite exit 1. Both generated bodies identical to GP216. Dispatch 16/16.
+RET 254, STORE 2, BRANCH 1 were all behavior_failed against 255.
+
+07:17:58 to 07:46:17 CET, 28m19s wall including build and replay waits.
+
 ### GP216 Guarded CALL admission and residual checks, 2 January 2027
 
 864512c7b. Run GP215's --guarded-entry command first. In the small

@@ -13570,3 +13570,14 @@ no pending blocks. The ordinary worker has no retained guarded input
 yet. Strict gp216f-dos still reports call preservation and selector
 window refusals. Keep the conditional proof separate from unrestricted
 call effects and the dispatcher's independent boundary witness.
+
+### GP217 DENSW worker now reaches changed tail, 2 January 2027
+
+The strict caller 0x11a0 now consumes GuardedBootEntry8616 and emits
+partial C. See gp217f-dos and the GP217 plan entry. Structuring adds
+SS:BP-2 and -4 word writes and removes SS:BP-6 byte evidence, with
+condition and control-flow deltas. Postprocess rejects unproved call
+stack input positions. Check stack evidence from Semantics through
+lowering before any cleanup. The separate 0x1110 dispatcher still
+has unresolved selector control. The GP137 conditional round trip
+does not discharge either failure.

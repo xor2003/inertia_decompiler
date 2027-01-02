@@ -8,6 +8,17 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP217 (e04a4c02a). Integrated guarded entry, Clinic and semantic
+consumption. The first plan entry has the 11.46s unit reproducer
+and jq command. Read .cache/gp217f-dos/dense_switch-msc51-small/
+case-000/DENSW.attempt*/000011a0.result.json before more DOS runs.
+Strict 0x11a0 now produces partial C with three scalar calls but
+fails tail validation. First isolate the SS:BP writes and the
+unproved call stack input positions. Check the guarded input at
+the scoped lowering boundary. Keep the separate 0x1110 selector
+refusal. Never treat guarded target admission as a callee effect
+or a declared function entry. GP217 supplemental remains conditional.
+
 GP216 (864512c7b). The GP215 real --guarded-entry command now
 proves the full conditional jump and target projection, including all
 four CALLs, on both source and installed Cython. See gp216/installed.json.
