@@ -259,6 +259,7 @@ def _install_clinic_entry_jump_conversion_8616() -> None:
             return
         from inertia.ir.declared_entry_pipeline import (
             DeclaredEntryPipeline8616,
+            GuardedBootEntry8616,
             prepare_declared_entry_pipeline_8616,
             retain_declared_entry_pipeline_8616,
         )
@@ -270,7 +271,7 @@ def _install_clinic_entry_jump_conversion_8616() -> None:
         )
 
         entry = prepare_declared_entry_pipeline_8616(clinic.project, clinic, clinic.function.addr)
-        if type(entry) is DeclaredEntryPipeline8616 or type(entry) is NativeNearCallPipeline8616:
+        if type(entry) is DeclaredEntryPipeline8616 or type(entry) is GuardedBootEntry8616 or type(entry) is NativeNearCallPipeline8616:
             prepare_clinic_scoped_partition_8616(clinic, entry)
         elif entry is not None:
             # Unproved declared entry: no premise authority reaches the
@@ -278,7 +279,7 @@ def _install_clinic_entry_jump_conversion_8616() -> None:
             retain_declared_entry_pipeline_8616(clinic, entry)
         begin_clinic_entry_jump_conversion_8616(clinic)
         current_all(clinic)
-        if type(entry) is DeclaredEntryPipeline8616 or type(entry) is NativeNearCallPipeline8616:
+        if type(entry) is DeclaredEntryPipeline8616 or type(entry) is GuardedBootEntry8616 or type(entry) is NativeNearCallPipeline8616:
             transport_clinic_scoped_control_8616(clinic, entry)
             return
         report = transport_clinic_entry_jumps_8616(clinic, next_atom=clinic._ail_manager.next_atom)

@@ -26,21 +26,27 @@ from .clinic_terminal_control import (
 import dataclasses
 import operator
 import builtins
-AdmittedScopedCallTarget8616 = typing.TypeVar("AdmittedScopedCallTarget8616")
-AdmittedTerminalJump8616 = typing.TypeVar("AdmittedTerminalJump8616")
-DeclaredEntryInput8616 = typing.TypeVar("DeclaredEntryInput8616")
-DeclaredEntryPipeline8616 = typing.TypeVar("DeclaredEntryPipeline8616")
-EntryJumpTransportProof8616 = typing.TypeVar("EntryJumpTransportProof8616")
-NativeNearCallPipeline8616 = typing.TypeVar("NativeNearCallPipeline8616")
-ailment = typing.TypeVar("ailment")
-nx = typing.TypeVar("nx")
-pyvex = typing.TypeVar("pyvex")
+if not TYPE_CHECKING:
+    AdmittedScopedCallTarget8616 = typing.TypeVar("AdmittedScopedCallTarget8616")
+    AdmittedTerminalJump8616 = typing.TypeVar("AdmittedTerminalJump8616")
+    DeclaredEntryInput8616 = typing.TypeVar("DeclaredEntryInput8616")
+    DeclaredEntryPipeline8616 = typing.TypeVar("DeclaredEntryPipeline8616")
+    GuardedBootEntry8616 = typing.TypeVar("GuardedBootEntry8616")
+    EntryJumpTransportProof8616 = typing.TypeVar("EntryJumpTransportProof8616")
+    NativeNearCallPipeline8616 = typing.TypeVar("NativeNearCallPipeline8616")
+    ailment = typing.TypeVar("ailment")
+    nx = typing.TypeVar("nx")
+    pyvex = typing.TypeVar("pyvex")
 
 if TYPE_CHECKING:
     import networkx as nx
     from angr import ailment
 
-    from inertia.ir.declared_entry_pipeline import DeclaredEntryInput8616, DeclaredEntryPipeline8616
+    from inertia.ir.declared_entry_pipeline import (
+        DeclaredEntryInput8616,
+        DeclaredEntryPipeline8616,
+        GuardedBootEntry8616,
+    )
     from inertia.ir.declared_switch_dispatch import SwitchAssessment8616
     from inertia.ir.entry_jump_domain import AdmittedScopedCallTarget8616, AdmittedTerminalJump8616
     from inertia.ir.entry_jump_transport import EntryJumpTransportProof8616
@@ -90,7 +96,7 @@ class _Clinic8616(Protocol):
 
 
 def transport_clinic_scoped_control_8616(
-    clinic: object, entry: DeclaredEntryPipeline8616 | NativeNearCallPipeline8616,
+    clinic: object, entry: DeclaredEntryPipeline8616 | GuardedBootEntry8616 | NativeNearCallPipeline8616,
 ) -> None:
     """Atomically bind exact AIL terminals and their scoped successor edges.
 
@@ -108,14 +114,18 @@ def transport_clinic_scoped_control_8616(
         DeclaredEntryPipeline8616 as _DeclaredEntryPipeline8616,
     )
     from inertia.ir.declared_entry_pipeline import (
+        GuardedBootEntry8616 as _GuardedBootEntry8616,
+    )
+    from inertia.ir.declared_entry_pipeline import (
         retain_declared_entry_pipeline_8616,
     )
     from inertia.ir.near_call_entry_pipeline import NativeNearCallPipeline8616 as _NativeNearCallPipeline8616
 
-    if type(entry) is not _DeclaredEntryPipeline8616 and type(entry) is not _NativeNearCallPipeline8616:
+    if type(entry) is not _DeclaredEntryPipeline8616 and type(entry) is not _GuardedBootEntry8616 and type(entry) is not _NativeNearCallPipeline8616:
         raise TypeError("scoped Clinic control transport requires a proved conditional entry")
     mode = entry_projection_mode_for_scope_8616(entry.scope)
-    projection = entry.view.cfg_projection_for(entry.scope, mode=mode)
+    projection = (entry.project_cfg(cast(_Clinic8616, clinic).project) if type(entry) is _GuardedBootEntry8616
+                  else entry.view.cfg_projection_for(entry.scope, mode=mode))
     captures = _captures_8616(clinic)
     boundary = cast(_Clinic8616, clinic)
     if (entry.scope.project is not boundary.project
@@ -161,7 +171,7 @@ def transport_clinic_scoped_control_8616(
 
 @cython.ccall
 def _bound_blocks_8616(
-    boundary: _Clinic8616, entry: DeclaredEntryPipeline8616 | NativeNearCallPipeline8616,
+    boundary: _Clinic8616, entry: DeclaredEntryPipeline8616 | GuardedBootEntry8616 | NativeNearCallPipeline8616,
     admissions: object,
     captures: object,
     nodes: object,
@@ -198,7 +208,7 @@ def _bound_blocks_8616(
 
 @cython.ccall
 def _bound_indirect_targets_8616(
-    boundary: _Clinic8616, entry: DeclaredEntryPipeline8616 | NativeNearCallPipeline8616,
+    boundary: _Clinic8616, entry: DeclaredEntryPipeline8616 | GuardedBootEntry8616 | NativeNearCallPipeline8616,
     captures: object, converted: object, nodes: object,
 ) -> object:
     """Stage a copy of each discovered dispatch block bound to its conditional target.
@@ -292,7 +302,7 @@ def _bind_call_targets_8616(
 
 
 def prepare_clinic_scoped_partition_8616(
-    clinic: object, entry: DeclaredEntryPipeline8616 | NativeNearCallPipeline8616,
+    clinic: object, entry: DeclaredEntryPipeline8616 | GuardedBootEntry8616 | NativeNearCallPipeline8616,
 ) -> None:
     """Install the authenticated native partition before any AIL conversion.
 
@@ -311,14 +321,18 @@ def prepare_clinic_scoped_partition_8616(
         DeclaredEntryPipeline8616 as _DeclaredEntryPipeline8616,
     )
     from inertia.ir.declared_entry_pipeline import (
+        GuardedBootEntry8616 as _GuardedBootEntry8616,
+    )
+    from inertia.ir.declared_entry_pipeline import (
         retain_declared_entry_pipeline_8616,
     )
     from inertia.ir.near_call_entry_pipeline import NativeNearCallPipeline8616 as _NativeNearCallPipeline8616
 
-    if type(entry) is not _DeclaredEntryPipeline8616 and type(entry) is not _NativeNearCallPipeline8616:
+    if type(entry) is not _DeclaredEntryPipeline8616 and type(entry) is not _GuardedBootEntry8616 and type(entry) is not _NativeNearCallPipeline8616:
         raise TypeError("scoped Clinic partition requires a proved conditional entry")
     boundary = cast(_Clinic8616, clinic)
-    projection = entry.view.cfg_projection_for(entry.scope)
+    projection = (entry.project_cfg(boundary.project) if type(entry) is _GuardedBootEntry8616
+                  else entry.view.cfg_projection_for(entry.scope))
     if (entry.scope.project is not boundary.project
             or entry.view.boundary.project is not boundary.project
             or entry.bundle.artifact is not entry.view.source_artifact
@@ -426,6 +440,9 @@ def _require_handoff_scope_8616(
         DeclaredEntryPipeline8616 as _DeclaredEntryPipeline8616,
     )
     from inertia.ir.declared_entry_pipeline import (
+        GuardedBootEntry8616 as _GuardedBootEntry8616,
+    )
+    from inertia.ir.declared_entry_pipeline import (
         UnprovedDeclaredEntry8616,
     )
     from inertia.ir.near_call_entry_pipeline import NativeNearCallPipeline8616 as _NativeNearCallPipeline8616
@@ -439,7 +456,7 @@ def _require_handoff_scope_8616(
                 or native_entry.view.near_call_scope is not native_entry.scope):
             raise PipelineHardError("native entry handoff scope differs", layer="frontend",
                                     function_addr=function_addr)
-    elif type(entry) is _DeclaredEntryPipeline8616:
+    elif type(entry) is _DeclaredEntryPipeline8616 or type(entry) is _GuardedBootEntry8616:
         _require_handoff_partition_8616(clinic, entry)
         if (entry.scope.project is not project
                 or entry.view.invocation_scope is not entry.scope):
@@ -453,7 +470,7 @@ def _require_handoff_scope_8616(
 
 @cython.ccall
 def _require_handoff_partition_8616(
-    clinic: object, entry: DeclaredEntryPipeline8616 | NativeNearCallPipeline8616,
+    clinic: object, entry: DeclaredEntryPipeline8616 | GuardedBootEntry8616 | NativeNearCallPipeline8616,
 ) -> None:
     """Bind the donated input to Clinic's original native partition receipt.
 
@@ -482,7 +499,7 @@ def _require_handoff_partition_8616(
 @dataclasses.dataclass(frozen=True, )
 class ClinicScopedPartition8616:
     """Bind unchanged source and consuming graphs to one explicit native entry."""
-    entry: DeclaredEntryPipeline8616 | NativeNearCallPipeline8616 | EntryJumpTransportProof8616
+    entry: DeclaredEntryPipeline8616 | GuardedBootEntry8616 | NativeNearCallPipeline8616 | EntryJumpTransportProof8616
     project: object
     function: object
     source_graph: ClinicControlSurface8616

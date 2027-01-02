@@ -108,3 +108,28 @@ def test_function_request_releases_after_error_or_timeout(
     assert cache._ACTIVE.get() is None
     assert consume() is not None
     assert len(calls) == 2
+
+
+def test_guarded_traversal_belongs_to_one_function_worker(native_request, monkeypatch):
+    """Only the current project can activate the lazy ledger and it dies at worker exit."""
+    from inertia.ir.guarded_boot_view import _share_worker_traversal
+    from inertia.ir.segment_call_preservation import _AMBIENT_DEPENDENCY_TRAVERSAL_8616 as active
+
+    surface, _, _, invoke = native_request
+    analyze = surface.project.analyses.Decompiler
+    ledgers = []
+
+    def run(*args, **kwargs):
+        _share_worker_traversal(object())
+        assert active.get() is None
+        _share_worker_traversal(surface.project)
+        ledger = active.get()
+        assert ledger is not None
+        ledgers.append(ledger)
+        return analyze(*args, **kwargs)
+
+    monkeypatch.setattr(surface.project.analyses, "Decompiler", run)
+    for _ in range(2):
+        assert invoke()[0] == "ok"
+        assert active.get() is None
+    assert len(ledgers) == 2 and ledgers[0] is not ledgers[1]

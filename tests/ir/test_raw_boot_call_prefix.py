@@ -1570,3 +1570,65 @@ def test_worker_guarded_view_keeps_deadline_stage_and_budget(monkeypatch):
         assert report["shared_units"] == traversal.census_work_units
         assert report["shared_limit"] == traversal.census_work_limit
         assert result.scope is None and result.view is None
+
+
+def test_pending_worker_consumes_guarded_calls_only_on_live_entry(monkeypatch):
+    """Recover pending control from launch evidence without manufacturing a declaration."""
+    from types import SimpleNamespace
+
+    from inertia.ir import declared_entry_pipeline as pipeline
+    from inertia.pipeline.errors import PipelineHardError
+    from inertia.semantics.scoped_call_projection import scoped_call_semantic_input_8616
+
+    project, _, _, source = _guarded_return_world(monkeypatch)
+    codegen = SimpleNamespace()
+    entry = pipeline.prepare_declared_entry_pipeline_8616(project, codegen, PREFIX_CALLEE)
+    assert type(entry) is pipeline.GuardedBootEntry8616
+    assert entry.source is source
+    assert entry.scope.chain.callee_artifact is entry.bundle.artifact
+    pipeline.retain_declared_entry_pipeline_8616(codegen, entry)
+    assert pipeline.prepare_declared_entry_pipeline_8616(project, codegen, PREFIX_CALLEE) is entry
+    function = SimpleNamespace(addr=PREFIX_CALLEE)
+    semantic = scoped_call_semantic_input_8616(project, codegen, function, entry.bundle.artifact)
+    assert semantic is not None
+    assert semantic.authenticate()
+    cfg = semantic.view.cfg_projection_for(semantic.scope, mode=semantic.projection_mode)
+    assert len(cfg.call_targets) == 3
+    project.loader.memory.store(0x1098, b"\xf4")
+    with pytest.raises(PipelineHardError, match="incomplete native coverage") as failure:
+        scoped_call_semantic_input_8616(project, codegen, function, entry.bundle.artifact)
+    from inertia.ir.ir_boundary_cfg import IRBoundaryCoverageFailure8616
+
+    assert failure.value.details["coverage_failure"] is IRBoundaryCoverageFailure8616.SCOPED_VIEW_REFUSED
+    assert failure.value.details["failure_count"] == 1
+    with pytest.raises(PipelineHardError, match="guarded"):
+        pipeline.prepare_declared_entry_pipeline_8616(project, codegen, PREFIX_CALLEE)
+
+
+def test_guarded_boot_worker_ledger_is_lazy_shared_and_released(monkeypatch):
+    """Keep one proof through semantic consumption, even on exceptional worker exit."""
+    from types import SimpleNamespace
+
+    from inertia.ir import declared_entry_pipeline as pipeline
+    from inertia.ir.guarded_boot_view import guarded_boot_worker_8616
+    from inertia.ir.native_import_surface_cache import native_import_request_8616
+    from inertia.ir.segment_call_preservation import _AMBIENT_DEPENDENCY_TRAVERSAL_8616 as active
+    from inertia.semantics.scoped_call_projection import scoped_call_semantic_input_8616
+
+    project, _, _, _ = _guarded_return_world(monkeypatch)
+    codegen = SimpleNamespace()
+    assert active.get() is None
+    with pytest.raises(RuntimeError, match="worker exit"), native_import_request_8616(), guarded_boot_worker_8616(project):
+        assert active.get() is None
+        entry = pipeline.prepare_declared_entry_pipeline_8616(project, codegen, PREFIX_CALLEE)
+        ledger = active.get()
+        assert ledger is not None and ledger.census_work_units > 0
+        limit = ledger.effective_census_deadline_8616
+        pipeline.retain_declared_entry_pipeline_8616(codegen, entry)
+        result = scoped_call_semantic_input_8616(project, codegen, SimpleNamespace(addr=PREFIX_CALLEE), entry.bundle.artifact)
+        assert result is not None and result.authenticate()
+        assert active.get() is ledger and ledger.effective_census_deadline_8616 == limit
+        project.loader.memory.store(0x1098, b"\xf4")
+        assert not result.authenticate()
+        raise RuntimeError("worker exit")
+    assert active.get() is None

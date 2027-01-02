@@ -4,6 +4,9 @@ Responsibility: bind a launch-proven return to a worker-owned pending function.
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import partial
@@ -32,6 +35,29 @@ if TYPE_CHECKING:
     from .real16_invocation_domain import Real16InvocationDomain8616
     from .scoped_function_ir_view import ScopedFunctionCFGProjection8616, ScopedFunctionIRView8616
     from .vex_import import RawIRFunctionImportBundle8616
+
+
+_WORKER: ContextVar[tuple[object, ExitStack] | None] = ContextVar("guarded_boot_worker", default=None)
+
+
+@contextmanager
+def guarded_boot_worker_8616(project: object) -> Generator[None]:
+    """Keep a launch proof inside one worker, with no ledger for ordinary inputs."""
+    with ExitStack() as stack:
+        token = _WORKER.set((project, stack))
+        try:
+            yield
+        finally:
+            _WORKER.reset(token)
+
+
+def _share_worker_traversal(project: object) -> None:
+    """Start the shared proof only at guarded intake, never replace an enclosing ledger."""
+    from .segment_call_preservation import _AMBIENT_DEPENDENCY_TRAVERSAL_8616
+
+    worker = _WORKER.get()
+    if worker is not None and worker[0] is project and _AMBIENT_DEPENDENCY_TRAVERSAL_8616.get() is None:
+        worker[1].enter_context(declared_entry_dependency_traversal_scope_8616())
 
 
 class GuardedBootStage(StrEnum):
@@ -220,6 +246,7 @@ def prepare_guarded_boot_view_8616(
     row = _boot_edge(source, boundary.addr)
     if row is None or boundary.conditional_edges:
         return GuardedBootView(GuardedBootStatus.ENTRY_UNBOUND)
+    _share_worker_traversal(project)
     with declared_entry_dependency_traversal_scope_8616() as traversal:
         progress = _Progress(traversal, GuardedBootStage.RAW_BODY)
         result = _check_body(project, source, row, boundary, bundle, progress)

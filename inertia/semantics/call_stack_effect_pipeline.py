@@ -31,6 +31,7 @@ from inertia.ir.core import IRFunctionArtifact
 from inertia.ir.declared_entry_pipeline import (
     DeclaredEntryInput8616,
     DeclaredEntryPipeline8616,
+    GuardedBootEntry8616,
     UnprovedDeclaredEntry8616,
     _retained_input_8616,
 )
@@ -510,14 +511,14 @@ def _scoped_reuse_context_current_8616(
     """Check the admitted entry type and the recorded consuming context.
 
     Reuse admits exactly the entry types ``scoped_call_semantic_input_8616``
-    can consume — ``DeclaredEntryPipeline8616`` and
+    can consume — ``DeclaredEntryPipeline8616``, ``GuardedBootEntry8616`` and
     ``NativeNearCallPipeline8616`` — and only while every recorded
     project/function/source and the entry scope/view/bundle identities are
     unchanged. A native entry additionally keeps the constructor's
     installed-source chain before any proof evaluation runs.
     """
     if (entry is None
-            or (type(entry) is not DeclaredEntryPipeline8616
+            or (type(entry) is not DeclaredEntryPipeline8616 and type(entry) is not GuardedBootEntry8616
                 and type(entry) is not NativeNearCallPipeline8616)):
         if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
             with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:

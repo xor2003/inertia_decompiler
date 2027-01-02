@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 import cython
 
 from inertia.frontend.x86_16.declared_function_entry import DeclaredFunctionEntryAdmission8616
+from inertia.frontend.x86_16.frontend_direct_callsite_index import DecodedDirectCallsite8616
 from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
 from inertia.pipeline.errors import PipelineHardError
 
@@ -40,14 +41,14 @@ from .entry_domain_call_preservation import (
     _function_entry_for_head_8616,
 )
 from .native_import_surface_cache import native_import_request_8616
-from .near_call_entry_pipeline import NativeNearCallPipeline8616
+from .near_call_entry_pipeline import NativeNearCallPipeline8616, NearCallEntryPipelineResult8616
 from .real16_invocation_domain import (
     DeclaredFunctionEntryLink8616,
     Real16InvocationDomain8616,
     prove_fresh_real16_declared_function_entry_domain_8616,
     real16_native_census_import_8616,
 )
-from .scoped_function_ir_view import ScopedFunctionIRView8616
+from .scoped_function_ir_view import ScopedFunctionCFGProjection8616, ScopedFunctionIRView8616
 from .scoped_indirect_target_view import ScopedIndirectTargetView8616
 from .segment_call_preservation import (
     declared_entry_dependency_traversal_scope_8616,
@@ -55,7 +56,8 @@ from .segment_call_preservation import (
 )
 from .segment_state import apply_x86_16_segment_state_artifact
 
-RawIRFunctionImportBundle8616 = typing.TypeVar("RawIRFunctionImportBundle8616")
+if not TYPE_CHECKING:
+    RawIRFunctionImportBundle8616 = typing.TypeVar("RawIRFunctionImportBundle8616")
 _BootSurface8616 = typing.TypeVar("_BootSurface8616")
 
 if TYPE_CHECKING:
@@ -74,6 +76,52 @@ class DeclaredEntryPremise8616(Enum):
 
     PROVEN_CONDITIONAL = "proven_conditional"
     UNKNOWN_REFUSE = "unknown_refuse"
+
+
+@dataclasses.dataclass(frozen=True)
+class GuardedBootEntry8616:
+    """One private invocation-bound input from a proved boot CALL and callee RET."""
+
+    source: Real16InvocationSource8616
+    incoming: DecodedDirectCallsite8616
+    bundle: RawIRFunctionImportBundle8616
+    scope: Real16InvocationDomain8616
+    view: ScopedFunctionIRView8616
+
+    def source_current(self, project: object) -> bool:
+        """Keep this input tied to the installed source and sole incoming native edge."""
+        from .entry_domain_call_preservation import _invocation_premise_source_8616
+        from .guarded_boot_view import _boot_edge
+        from .real16_invocation_domain import Real16CallChainLink8616
+
+        link = self.scope.chain
+        return (
+            self.scope.project is project and self.view.invocation_scope is self.scope
+            and self.view.source_artifact is self.bundle.artifact
+            and self.source is _invocation_premise_source_8616(project)
+            and self.incoming is _boot_edge(self.source, self.bundle.artifact.function_addr)
+            and type(link) is Real16CallChainLink8616
+            and link.callee_artifact is self.bundle.artifact and link.callee_boundary is self.view.boundary
+            and link.callsite.callsite_addr == self.incoming.callsite_addr
+            and link.callsite.caller_start == self.incoming.caller_start
+            and link.callsite.target_addr == self.incoming.target_addr
+        )
+
+    def project_cfg(self, project: object) -> ScopedFunctionCFGProjection8616:
+        """Authenticate source identity and all targets before a bounded CFG consumption."""
+        from .entry_projection_mode import entry_projection_mode_for_scope_8616
+        from .guarded_boot_view import GuardedBootStatus, _classify_projection
+
+        if self.source_current(project):
+            with native_import_request_8616(), declared_entry_dependency_traversal_scope_8616():
+                mode = entry_projection_mode_for_scope_8616(self.scope)
+                cfg = self.view.cfg_projection_for(self.scope, mode=mode)
+                if cfg is not None:
+                    result = _classify_projection(self.scope, self.view, cfg)
+                    if result.status is GuardedBootStatus.APPLIED and self.source_current(project):
+                        return cfg
+        raise PipelineHardError("guarded entry projection changed", layer="ir",
+                                function_addr=self.bundle.artifact.function_addr)
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -274,7 +322,7 @@ def drop_declared_entry_non_proof_8616(project: object, function_addr: cython.lo
 
 # Union of the canonical retained inputs: proven conditional record or the
 # typed non-proof record carrying the identical authenticated raw surface.
-DeclaredEntryInput8616 = typing.TypeAliasType("DeclaredEntryInput8616", DeclaredEntryPipeline8616 | UnprovedDeclaredEntry8616 | NativeNearCallPipeline8616)
+DeclaredEntryInput8616 = typing.TypeAliasType("DeclaredEntryInput8616", DeclaredEntryPipeline8616 | UnprovedDeclaredEntry8616 | GuardedBootEntry8616 | NativeNearCallPipeline8616)
 
 
 class _CodegenEntryBoundary8616(Protocol):
@@ -359,8 +407,11 @@ def _retained_input_8616(codegen: object) -> DeclaredEntryInput8616 | None:
         retained = cast(_CodegenEntryBoundary8616, codegen)._inertia_declared_entry_pipeline_8616
     except AttributeError:
         return None
-    if type(retained) not in (DeclaredEntryPipeline8616, UnprovedDeclaredEntry8616, NativeNearCallPipeline8616):
+    if type(retained) not in (GuardedBootEntry8616, DeclaredEntryPipeline8616, UnprovedDeclaredEntry8616, NativeNearCallPipeline8616):
         raise TypeError("declared entry pipeline input must be typed")
+    if type(retained) is GuardedBootEntry8616 and not retained.source_current(retained.scope.project):
+        raise PipelineHardError("retained guarded entry source changed", layer="ir",
+                                function_addr=retained.bundle.artifact.function_addr)
     return retained
 
 
@@ -445,16 +496,8 @@ def prepare_declared_entry_pipeline_8616(
             # pipeline — the intake retention exists exactly so a fresh codegen
             # keeps the byte-bound raw artifact instead of a re-lifted one.
             retain_declared_entry_pipeline_8616(codegen, retained)
-    if isinstance(retained, NativeNearCallPipeline8616):
-        if (operator.ne(retained.bundle.artifact.function_addr, function_addr)
-                or not retained.authenticates(project)):
-            raise PipelineHardError("consumed native entry changed", layer="ir", function_addr=function_addr)
-        return retained
     if retained is not None:
-        if retained.source is not source or retained.admission is not admission:
-            raise PipelineHardError("consumed function entry declaration changed", layer="ir", function_addr=function_addr)
-        _retain_prepared_intake_8616(project, function_addr, retained)
-        return retained
+        return _reuse_entry(project, function_addr, source, admission, retained)
     if admission is None or source is None:
         return _prepare_pending_native_entry_8616(project, source, function_addr)
     with native_import_request_8616(), declared_entry_dependency_traversal_scope_8616():
@@ -462,6 +505,27 @@ def prepare_declared_entry_pipeline_8616(
     if prepared is not None and os.environ.get("INERTIA_DISABLE_INTAKE_RETENTION") != "1":
         _retain_prepared_intake_8616(project, function_addr, prepared)
     return prepared
+
+
+def _reuse_entry(
+    project: object, function_addr: int, source: Real16InvocationSource8616 | None,
+    admission: DeclaredFunctionEntryAdmission8616 | None, retained: DeclaredEntryInput8616,
+) -> DeclaredEntryInput8616:
+    """Authenticate a retained input under its original source contract."""
+    if isinstance(retained, GuardedBootEntry8616):
+        if admission is not None or retained.bundle.artifact.function_addr != function_addr:
+            raise PipelineHardError("consumed guarded entry changed", layer="ir", function_addr=function_addr)
+        retained.project_cfg(project)
+        return retained
+    if isinstance(retained, NativeNearCallPipeline8616):
+        if (operator.ne(retained.bundle.artifact.function_addr, function_addr)
+                or not retained.authenticates(project)):
+            raise PipelineHardError("consumed native entry changed", layer="ir", function_addr=function_addr)
+        return retained
+    if retained.source is not source or retained.admission is not admission:
+        raise PipelineHardError("consumed function entry declaration changed", layer="ir", function_addr=function_addr)
+    _retain_prepared_intake_8616(project, function_addr, retained)
+    return retained
 
 
 def _retain_prepared_intake_8616(
@@ -482,7 +546,7 @@ def _retain_prepared_intake_8616(
 
 def _prepare_pending_native_entry_8616(
     project: object, source: Real16InvocationSource8616 | None, function_addr: cython.longlong,
-) -> NativeNearCallPipeline8616 | None:
+) -> NativeNearCallPipeline8616 | GuardedBootEntry8616 | None:
     """Use indexed native entry only for unresolved selector-dependent control.
 
     Already ordinary bodies keep their universal route. Deferred native intake
@@ -534,9 +598,9 @@ def _prepare_pending_native_entry_8616(
                                     for k, v in list(bundle.terminal_evidence.items())[:6]},
                                    getattr(boundary, "size", None),
                                    len(tuple(bundle.artifact.blocks))))
-            raise PipelineHardError("native entry scoped CFG is unproved", layer="ir",
-                                    function_addr=function_addr, details=result.to_dict())
-        return result.entry
+        else:
+            return result.entry
+    return _guarded_after_near_refusal(project, source, boundary, bundle, result)
 
 
 
@@ -829,7 +893,7 @@ def apply_pipeline_segment_state_8616(project: object, codegen: object) -> cytho
         except ValueError as error:
             raise PipelineHardError("native entry segment-state binding refused", layer="ir",
                                     function_addr=entry.bundle.artifact.function_addr) from error
-    if type(entry) is not DeclaredEntryPipeline8616:
+    if isinstance(entry, UnprovedDeclaredEntry8616):
         # An unproved declared entry carries no premise authority: consume
         # the identical raw artifact through the ordinary unscoped refresh,
         # keeping the same accounted failure route as the proven binding.
@@ -847,3 +911,32 @@ def apply_pipeline_segment_state_8616(project: object, codegen: object) -> cytho
         # preserve its cause through the pipeline's accounted failure route.
         raise PipelineHardError("declared entry segment-state binding refused", layer="ir",
                                 function_addr=entry.bundle.artifact.function_addr) from error
+
+
+def _guarded_after_near_refusal(
+    project: object, source: Real16InvocationSource8616, boundary: ExactFunctionRangeBoundary8616,
+    bundle: RawIRFunctionImportBundle8616, result: NearCallEntryPipelineResult8616,
+) -> GuardedBootEntry8616:
+    """Try the sole boot edge only after independent CALL preservation refused.
+
+    The ordinary segment traversal has exited. The launch proof opens its
+    production ledger or inherits an existing enclosing request unchanged.
+    A failed attempt retains the original refusal and the boot failure stage.
+    """
+    from .guarded_boot_view import GuardedBootStatus, _boot_edge, prepare_guarded_boot_view_8616
+    from .near_call_entry_pipeline import NearCallEntryPipelineFailure8616
+    from .near_call_preservation import ConditionalNearCallPreservationFailure8616
+
+    details = result.to_dict()
+    if (result.failure is NearCallEntryPipelineFailure8616.CALL_PRESERVATION_UNPROVED
+            and result.preservation_failure is ConditionalNearCallPreservationFailure8616.CALLEE_UNRESOLVED):
+        row = _boot_edge(source, boundary.addr)
+        if row is not None:
+            proof = prepare_guarded_boot_view_8616(project, source, boundary, bundle)
+            details["guarded_view"] = proof.to_dict()
+            if proof.status is GuardedBootStatus.APPLIED and proof.view is not None and proof.scope is not None:
+                entry = GuardedBootEntry8616(source, row, bundle, proof.scope, proof.view)
+                if entry.source_current(project):
+                    return entry
+    raise PipelineHardError("native entry scoped CFG is unproved", layer="ir",
+                            function_addr=boundary.addr, details=details)

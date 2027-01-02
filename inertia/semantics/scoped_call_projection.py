@@ -27,6 +27,7 @@ from inertia.ir.call_stack_coordinates import call_stack_coordinate_observation_
 from inertia.ir.core import IRBlock, IRFunctionArtifact, IRValue, MemSpace
 from inertia.ir.declared_entry_pipeline import (
     DeclaredEntryPipeline8616,
+    GuardedBootEntry8616,
     _retained_input_8616,
 )
 from inertia.ir.entry_projection_mode import EntryProjectionMode8616, entry_projection_mode_for_scope_8616
@@ -268,7 +269,7 @@ def scoped_call_semantic_input_8616(
     entry = _retained_input_8616(codegen)
     if entry is None:
         return None
-    if type(entry) is not DeclaredEntryPipeline8616 and type(entry) is not NativeNearCallPipeline8616:
+    if type(entry) is not DeclaredEntryPipeline8616 and type(entry) is not GuardedBootEntry8616 and type(entry) is not NativeNearCallPipeline8616:
         # An unproved declared entry has no premise-derived projection: the
         # typed record stays retained while Semantics runs its ordinary
         # unscoped input over the identical raw artifact.
@@ -300,7 +301,19 @@ def scoped_call_semantic_input_8616(
         raise PipelineHardError(
             "native source changed during scoped call consumption", layer="semantics")
     if consumption.coverage.failure is not None:
-        raise PipelineHardError("scoped call input has incomplete native coverage", layer="semantics")
+        coverage = consumption.coverage
+        raise PipelineHardError(
+            "scoped call input has incomplete native coverage", layer="semantics",
+            function_addr=source_ir.function_addr,
+            details={
+                "coverage_failure": coverage.failure,
+                "raw_fact_count": coverage.raw_fact_count,
+                "normalized_fact_count": coverage.normalized_fact_count,
+                "classified_fact_count": coverage.classified_fact_count,
+                "materialized_count": coverage.materialized_count,
+                "failure_count": coverage.failure_count,
+            },
+        )
     projection = consumption.projection
     if projection is None:
         raise PipelineHardError("scoped call input has no authenticated control projection", layer="semantics")

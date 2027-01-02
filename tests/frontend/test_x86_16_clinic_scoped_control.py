@@ -206,3 +206,37 @@ def test_installed_clinic_wrapper_prepares_partition_before_native_conversion(na
     compat._install_clinic_entry_jump_conversion_8616()
     Clinic._convert_all(clinic)
     assert events == ['entry','partition','capture','convert','transport']
+
+
+def test_guarded_boot_entry_transfers_only_with_the_installed_source(monkeypatch):
+    """Clinic, codegen and the validated branch must retain the same guarded entry."""
+    from inertia.frontend.x86_16.clinic_scoped_control import (
+        handoff_clinic_declared_entry_8616,
+        prepare_clinic_scoped_partition_8616,
+    )
+    from inertia.ir import declared_entry_pipeline as pipeline
+    from tests.ir.test_raw_boot_call_prefix import PREFIX_CALLEE, _guarded_return_world
+
+    project, _, _, source = _guarded_return_world(monkeypatch)
+    clinic = _clinic_stub(project)
+    entry = pipeline.prepare_declared_entry_pipeline_8616(project, clinic, PREFIX_CALLEE)
+    assert type(entry) is pipeline.GuardedBootEntry8616
+    boundary = entry.view.boundary
+    graph = nx.DiGraph()
+    graph.add_nodes_from(BlockNode(block.addr, block.size) for block in boundary.blocks)
+    clinic.function = SimpleNamespace(addr=PREFIX_CALLEE, graph=graph)
+    clinic._func_graph = graph
+    clinic._blocks_by_addr_and_size = {}
+    with pytest.raises(PipelineHardError, match="guarded"):
+        prepare_clinic_scoped_partition_8616(clinic, replace(entry, source=replace(source)))
+    assert clinic._func_graph is graph
+    prepare_clinic_scoped_partition_8616(clinic, entry)
+    begin_clinic_entry_jump_conversion_8616(clinic)
+    for block in boundary.blocks:
+        raw = project.factory.block(block.addr, size=block.size)
+        clinic._blocks_by_addr_and_size[(block.addr, block.size)] = _convert(clinic, raw)
+    transport_clinic_scoped_control_8616(clinic, entry)
+    codegen = SimpleNamespace(cfunc=SimpleNamespace(addr=PREFIX_CALLEE))
+    handoff_clinic_declared_entry_8616(clinic, codegen, project)
+    assert pipeline._retained_input_8616(codegen) is entry
+    assert clinic._func_graph is not graph and not graph.edges
