@@ -13500,3 +13500,11 @@ limit or the deadline still stops intake. Investigate ownership
 between _publish_missing_caller_8616 and the importer. Closure
 requires a complete live premise, refusal on byte withdrawal and
 a strict DOS replay. The conditional result remains separate.
+
+### GP210 Sibling demands during publication of a missing caller
+
+The repeated 0x12b3 derivation from GP209 is gone on identical
+current imports. During 0x11a0 publication, 0x11ee now exhausts
+shared work after a successful 0x11c8 census. See GP210 in the plan.
+Investigate the importer and entry_domain_call_preservation together.
+A complete live 0x11c8 demand and strict worker replay remain open.

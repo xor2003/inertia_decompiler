@@ -89,6 +89,39 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP210 Reuse the boot parent across sibling calls, 2 January 2027
+
+bf7eb4952. Repeat GP209's --boot-managed --boot-caller command.
+Evidence in .cache/agent-tool-output/cov-1224/gp210/. The imported
+0x11a0 artifact requests 0x11c8, 0x11ee and 0x1208 in one resolution.
+post.trace shows the same source, IR artifact and boundary at the
+second 0x12b3 demand. Share only after the normal native import
+and traversal admission recheck. A changed registry can replace a
+native import, so the regression first publishes the prefix callees.
+It observed two successful parent censuses before the repair, one
+after, and checks fresh traversal and executable-byte withdrawal.
+
+Installed managed replay (installed.json, 42.50s, exit 1) completes
+0x11c8 with raw/normalized/classified/materialized/failed
+1306/1306/1306/1306/0 at 119229 units. It now reaches 0x11ee
+and stops at 128001/128000 (922/921/921/920/1). The stop reports
+work already spent. It does not estimate remaining work.
+
+Source and native selections each passed 350 tests (103.72s and
+106.05s). Scoped lint and architecture-check-fast passed. The 148
+scoped ty diagnostics match the parent. quality-hard exit 2 at Ruff
+and ty-dev (19726 diagnostics). No broad pipeline acceptance.
+
+DOS .cache/gp210-dos (92.44s), conditional full_program 255/255,
+both generated bodies identical to GP209, three scalar dispatch
+calls preserved. dispatch 16/16 matched (5.12s), RET 254, STORE 2
+and BRANCH 1 each behavior_failed. Strict .cache/gp210f-dos
+(49.58s) still reports call_preservation_unproved and
+terminal_jump_selector_window_unproved. Both suite exits 1.
+No additional accepted cell.
+
+00:56:22 to 01:07:40 CET, 11m18s wall including build and replay waits.
+
 ### GP209 Managed parent and child derivations, 2 January 2027
 
 Evidence in .cache/agent-tool-output/cov-1224/gp209/. Within one

@@ -8,6 +8,14 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP210 (bf7eb4952). Run GP209's --boot-managed --boot-caller command.
+gp210/installed.json and post.trace show the first 0x11c8 passes
+and a sibling 0x11ee exhausts work during publication. Next test a
+targeted demand for an unregistered caller using native IR and
+_prefix_call_sites_8616, retaining the full CFG including loops.
+Keep the registered surface and independent GP208 worker checks
+separate. Never publish a prefix as a complete function.
+
 GP209 (12632bce3). The first plan entry gives the exact nested
 --boot-managed --boot-caller command. Look at gp209/log.qjYhcm
 and worktree.json. 0x11c8 can now succeed once during publication
