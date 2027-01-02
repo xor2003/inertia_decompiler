@@ -365,6 +365,7 @@ class _PremiseResolution8616:
     # One inventory traversal per deferred request in this premise tree.
     # No refusal or source authority is cached across root requests.
     attempted_intake: object | None = None
+    boot_parents: dict[tuple[int, int], tuple[Real16InvocationSource8616, Real16InvocationDomain8616]] = field(default_factory=dict)
     native_imports: RawBootNativeSurfaceCache8616 = field(default_factory=RawBootNativeSurfaceCache8616)
 
 
@@ -1440,6 +1441,28 @@ def _raw_boot_invocation_premise_8616(
     )
 
 
+def _live_boot_parent_8616(
+    resolution: _PremiseResolution8616, source: Real16InvocationSource8616,
+    artifact: IRFunctionArtifact, boundary: ExactFunctionRangeBoundary8616, site: int,
+) -> Real16InvocationDomain8616 | None:
+    """Require both the current native import and the traversal's live admission."""
+    from .real16_boot_entry_link import RawBootEntrySurface8616
+    from .real16_invocation_domain import _accepted_chain_parent_replay_8616
+
+    key = (boundary.addr, site)
+    retained = resolution.boot_parents.get(key)
+    if retained is None:
+        return None
+    authority, parent = retained
+    surface = parent.chain
+    if (authority is source and type(surface) is RawBootEntrySurface8616
+            and surface.artifact is artifact and surface.boundary is boundary
+            and _accepted_chain_parent_replay_8616(parent) is not None):
+        return parent
+    del resolution.boot_parents[key]
+    return None
+
+
 def _prove_boot_surface_8616(
     project: object, artifact: IRFunctionArtifact, boundary: ExactFunctionRangeBoundary8616,
     head_addr: int, callsite_addr: int, source: Real16InvocationSource8616,
@@ -1452,6 +1475,9 @@ def _prove_boot_surface_8616(
     deadline = None if resolution is None else resolution.deadline
     initial_records: tuple = ()
     if allow_call_records and resolution is not None:
+        parent = _live_boot_parent_8616(resolution, source, artifact, boundary, callsite_addr)
+        if parent is not None:
+            return parent
         from .real16_boot_return import prepare_boot_prefix_8616
 
         with direct_evidence_deadline_scope_8616(project, resolution.deadline):
@@ -1468,6 +1494,8 @@ def _prove_boot_surface_8616(
         premise = _retry_raw_boot_call_prefix_8616(
             project, artifact, boundary, callsite_addr, source, resolution, premise, initial_records,
         )
+    if allow_call_records and resolution is not None and premise is not None and premise.failure is None:
+        resolution.boot_parents[(head_addr, callsite_addr)] = (source, premise)
     _idp_raw_boot_debug_8616(head_addr, callsite_addr, premise)
     return None if _resolution_deadline_expired_8616(project, deadline) else premise
 

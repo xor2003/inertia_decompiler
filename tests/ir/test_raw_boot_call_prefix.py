@@ -1338,3 +1338,34 @@ def test_managed_child_consumes_one_fresh_boot_parent(monkeypatch):
         assert sum(row.function_addr == 0x1080 and row.callsite_addr == 0x1080 and row.failure is None for row in rows) == 1
         project.loader.memory.store(PREFIX_CALLEE, b"\xf4")
         assert not child.complete
+
+
+def test_managed_parent_requires_same_live_traversal(monkeypatch):
+    """Sibling demands share only a still-admitted raw parent in this traversal."""
+    from inertia.ir.real16_invocation_domain import observe_invocation_censuses_8616
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    project, boundary, _, boot = _prefix_world()
+    source = _install(monkeypatch, project, boundary, boot)
+    resolution = owner._PremiseResolution8616()
+
+    def request():
+        return owner._registered_invocation_premise_8616(project, HEAD, CALLSITE, source, resolution)
+
+    # Publish the prefix callees before measuring two identical native imports.
+    with declared_entry_dependency_traversal_scope_8616():
+        warm = request()
+        assert warm is not None and warm.complete
+
+    with declared_entry_dependency_traversal_scope_8616(), observe_invocation_censuses_8616() as rows:
+        first = request()
+        assert first is not None and first.complete
+        again = request()
+        assert again is not None and again.complete
+        assert sum(row.function_addr == HEAD and row.callsite_addr == CALLSITE and row.failure is None for row in rows) == 1
+    with declared_entry_dependency_traversal_scope_8616(), observe_invocation_censuses_8616() as rows:
+        fresh = request()
+        assert fresh is not None and fresh.complete
+        assert any(row.function_addr == HEAD and row.callsite_addr == CALLSITE for row in rows)
+        project.loader.memory.store(PREFIX_CALLEE, b"\xf4")
+        assert request() is None
