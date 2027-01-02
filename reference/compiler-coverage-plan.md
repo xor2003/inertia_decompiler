@@ -89,6 +89,54 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP213 Three guarded returns in one traversal, 2 January 2027
+
+205df18cd. Run this before requesting GP212's three separate
+pre-call states when the question is whether the siblings return.
+Evidence in .cache/agent-tool-output/cov-1224/gp213/.
+
+```sh
+case_dir=.cache/gp207f-dos/dense_switch-msc51-small/case-000
+PYTHON_JIT=1 nice -n10 .venv/bin/python -m tools.dev.repro_entry_projection \
+    "$case_dir/DENSW.EXE" "$case_dir"/*.kvikdos-launch.json 0x11a0 \
+    --boot-call 0x12b3 --boot-return --boot-with-prefix
+```
+
+Sequentially requesting the three premises in one traversal expired
+at 0x11ee (log.SoaiHt). Instead record each successful guarded
+transfer during the enclosing return census, including on verified
+reuse. installed.json exit 0, return_proved in 36.55s, 125138/128000.
+The single 0x1225 census has raw/normalized/classified/materialized/
+failed 1992/1992/1992/1992/0. Its guarded_returns records identify
+0x11c8, 0x11ee, 0x1208 to 0x1110 under CS 0x110, IPs 0xcb, 0xf1,
+0x10b, and the table of 12 words at 0x1182. These are scoped control
+facts. They do not provide three independent callsite memory states.
+
+Use guarded_call_returns_8616 on the live domain, never a diagnostic
+row as authority. Missing, duplicate or wrong-target sites refuse.
+Scope replay, construction identity and withdrawal cover the group.
+An early version charged empty groups four extra units (422 versus
+422). The strict work comparison now passes without changing its
+threshold, also checking late mutation of group presence.
+
+Final native sets passed 409 and 507 (four frozen input skips).
+The latter also passed on the final source module and on installed
+master, exit 0. One earlier diagnostic with alternate extension
+loading printed 506 passed then exited 139. See native2.rc. Cause
+unconfirmed. Standard final runs exited normally. Architecture fast
+passed. Scoped lint and ty still have the previous 19 and 470
+diagnostics. No broad pipeline acceptance.
+
+DOS .cache/gp213-dos conditional full_program 255/255 in 110.03s,
+both bodies identical to GP212, three scalar calls retained, dispatch
+16/16 matched (6.02s). RET 254, STORE 2 and BRANCH 1 each reported
+behavior_failed. GP208 native-entry refusals unchanged. Strict
+.cache/gp213f-dos decompile_failed in 63.05s with
+call_preservation_unproved and terminal_jump_selector_window_unproved.
+Both suite exits 1. No new accepted cell.
+
+01:43:32 to 02:09:56 CET, 26m24s wall including build and replay waits.
+
 ### GP212 Managed DENSW siblings and guarded source withdrawal, 2 January 2027
 
 91dd9bac3. Evidence .cache/agent-tool-output/cov-1224/gp212/.

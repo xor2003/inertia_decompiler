@@ -13529,3 +13529,14 @@ See test_managed_switch_crosses_prior_call_once and the three
 call-*.json reports in gp212. Shared-request cost and the GP208
 independent worker refusal remain open. Require explicitly scoped
 authority at consumption, negative controls and strict DOS evidence.
+
+### GP213 Single traversal guard evidence and integration
+
+One enclosing return now authenticates all three DENSW guarded
+returns. The worker still lacks a bound conditional callee witness
+and preservation evidence. See the plan for exact commands. Never
+substitute a matched target or selector for a live group.
+An exploratory run with an alternate module loader exited 139
+after the test summary (gp213/native2). Standard final runs in both
+trees completed normally (final2 and primary). No root cause
+established for the exploratory exit.

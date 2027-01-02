@@ -8,6 +8,15 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP213 (205df18cd). See the first plan entry for one 36.55s command
+and gp213/installed.json. A single managed return carries all three
+guarded returns, each with the live selector and its own return IP.
+GP212 remains the diagnostic for individual pre-call snapshots.
+Next bind the verified return group to the worker's exact decoded
+sites and scope. Investigate the conditional callee route and its
+boundary witness. A returned call alone does not prove arbitrary
+register preservation or unconditional entry. Keep GP208 controls.
+
 GP212 (91dd9bac3 plus test repair 5b26e1d4b). Follow the first
 plan entry. All three managed calls independently prove CS 0x110.
 The guard and table withdrawal controls pass. Native entry 0x11a0
