@@ -89,6 +89,44 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP215 Check the worker bundle under the sole boot edge, 2 January 2027
+
+4a97e8bca. Use the short fixture first. Run --guarded-entry for a
+native worker input without supplying a caller, CALL site, selector,
+or prior records. This tests a conditional jump application, not
+admission by the near-call worker. --native-entry remains the separate
+worker preparation check. The new proof is not installed in that path.
+
+```sh
+PYTHON_JIT=1 nice -n10 .venv/bin/python -m pytest -q \
+  tools/dev/tests/test_repro_entry_projection.py tests/ir/test_raw_boot_call_prefix.py \
+  -k 'guarded_entry or worker_guarded_view'
+case_dir=.cache/gp207f-dos/dense_switch-msc51-small/case-000
+PYTHON_JIT=1 nice -n10 .venv/bin/python -m tools.dev.repro_entry_projection \
+  "$case_dir/DENSW.EXE" "$case_dir"/*.kvikdos-launch.json 0x11a0 --guarded-entry
+```
+
+The projection requires one encoded incoming near CALL at the boot
+root, a live source and an exact non-provisional boundary. Recompute
+the raw evidence around the retained artifact. The fixture authenticates
+three guarded siblings, applies one jump and refuses a changed source,
+a missing block, a pre-expired ledger or two incoming sites. No caller
+choice, unconditional CS preservation or closed CFG follows.
+
+In .cache/agent-tool-output/cov-1224/gp215/staged.json DENSW selects
+caller 0x1226 and linear site 0x12b3. The prefix expired after
+42119/128000 shared units on a busy host. This precedes the parent
+proof. Retry only on a quiet host. Preserve all work and time limits.
+172 tests passed across both files. Scoped lint and architecture
+startup passed. Scoped ty retained the same 67 CLI diagnostics.
+
+Repeated the DOS controls on GP214's retained C. REBUILD 255/255,
+RET 254, STORE 2 and BRANCH 1 detected, dispatch 16/16 matched.
+This checks the controls and preserved code only. There was no new
+full decompilation or strict acceptance in GP215.
+
+06:43:38 to 07:03:13 CET, 19m35s wall including build and replay waits.
+
 ### GP214 Guarded return projection at scoped import, 2 January 2027
 
 dc46cdb41 and c1768718c. Start with the small positive and negative

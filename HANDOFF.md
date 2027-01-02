@@ -8,6 +8,16 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP215 (4a97e8bca). Run the first plan entry's --guarded-entry
+reproducer on a quiet host. It derives the sole boot CALL and
+checks scoped jump application using the pending worker artifact.
+DENSW exhausted time at prefix (42119/128000), before the parent.
+The three-call fixture passed. The proof is still separate from
+worker admission. Next check residual transfers and call targets
+on that view before consumption at _prepare_pending_native_entry_8616.
+Preserve the conditional invocation and stale-input controls.
+GP214 remains the last full DOS attempt.
+
 GP214 (dc46cdb41, c1768718c). See the first plan entry for the fast
 four-test reproducer and --boot-view. Three verified guarded returns
 now supply scoped CS evidence at import. Recheck the command on a

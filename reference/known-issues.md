@@ -13552,3 +13552,12 @@ Recheck on a quiet host. The worker still needs exact incoming scope
 and call-target evidence. Keep the independent dispatcher witness
 requirement. The strict GP214 run timed out with a selector refusal
 in its artifacts. Conditional DOS success cannot close this issue.
+
+### GP215 Native input and boot projection, 2 January 2027
+
+The new --guarded-entry path resolved the single DENSW incoming row.
+gp215/staged.json shows deadline at prefix under high load, not a
+semantic refusal at the guarded callee. Recheck under the existing
+deadline on a quiet host. The small three-site proof and the retained
+GP214 DOS controls pass. Conditional jump transport still needs
+residual and target checks before worker consumption.
