@@ -118,3 +118,42 @@ def test_native_decision_seeding_preserves_existing_and_foreign_payloads():
     copied = deepcopy(malformed, memo)
     assert copied.instruction_index is not payload
     assert copied.instruction_index[0] is copied
+
+
+def test_normalization_copy_seeds_intermediate_blocks_once(monkeypatch):
+    """Lifted and normalized blocks share one detached memo across both reports."""
+    import copy
+
+    apply_x86_16_bootstrap()
+    project, boundary, *_ = _world()
+    surface = owner._lift_x86_16_function_surface_8616(project, boundary)
+    report = surface.dead_temporary_normalization
+    assert report is not None and report.results and report.selection_results
+    block = surface.blocks[0]
+    selected = replace(block)
+    normalized = replace(block)
+    assert selected is not normalized
+    report = replace(
+        report,
+        results=(replace(report.results[0], block=normalized),),
+        selection_results=(replace(report.selection_results[0], block=selected),),
+    )
+    surface = replace(surface, dead_temporary_normalization=report)
+    reconstructed = []
+    original = copy._reconstruct
+
+    def observe(source, *args, **kwargs):
+        if source is selected or source is normalized:
+            reconstructed.append(source)
+        return original(source, *args, **kwargs)
+
+    monkeypatch.setattr(copy, "_reconstruct", observe)
+    cloned = owner._copy_native_surface_8616(surface)
+    assert not reconstructed
+    copied = cloned.dead_temporary_normalization
+    first = copied.selection_results[0].block
+    second = copied.results[0].block
+    assert first is not second and first is not selected and second is not normalized
+    assert first.instrs is second.instrs is cloned.blocks[0].instrs
+    assert first.instrs[0] is not block.instrs[0]
+    assert first == second == block

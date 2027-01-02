@@ -1736,10 +1736,28 @@ def _copy_native_surface_8616(surface: _X86_16ImportedSurface8616) -> _X86_16Imp
     other objects retain standard deepcopy behavior. Admission already
     rejects opaque condition operands.
     """
-    result: object
-    memo = seed_native_copy_memo_8616(surface.blocks)
-    if surface.dead_temporary_normalization is not None:
-        for result in surface.dead_temporary_normalization.results:
+    from .dead_temporary_normalization import DeadTemporaryNormalizationResult8616
+    from .select_normalization import SelectNormalizationResult8616
+
+    # The reports can retain earlier versions of a block. Seed those roots
+    # together so unchanged instructions stay shared across all three views.
+    report = surface.dead_temporary_normalization
+    roots = surface.blocks
+    row: object
+    if report is not None and type(roots) is tuple:
+        intermediate: list[IRBlock] = []
+        if type(report.results) is tuple:
+            for row in report.results:
+                if type(row) is DeadTemporaryNormalizationResult8616:
+                    intermediate.append(row.block)
+        if type(report.selection_results) is tuple:
+            for row in report.selection_results:
+                if type(row) is SelectNormalizationResult8616:
+                    intermediate.append(row.block)
+        roots += tuple(intermediate)
+    memo = seed_native_copy_memo_8616(roots)
+    if report is not None:
+        for result in report.results:
             seed_native_decisions_8616(result.decisions, memo)
     return deepcopy(surface, memo)
 
