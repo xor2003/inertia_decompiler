@@ -1399,3 +1399,30 @@ def test_managed_nested_site_keeps_unproved_predecessor(monkeypatch):
             project, 0x1080, 0x1083, source, owner._PremiseResolution8616(),
         )
         assert child is None
+
+
+@pytest.mark.parametrize(("switch", "mutation"), [(_VALID_SWITCH, 0x1098), (_VALID_SWITCH, 0x1087), (_CHANGED_SWITCH, None)],
+                         ids=["table-byte", "guard-byte", "table-write"])
+def test_managed_switch_crosses_prior_call_once(monkeypatch, switch, mutation):
+    """A sibling demand validates the first switch on live memory without re-entering its caller."""
+    from inertia.ir.real16_invocation_domain import observe_invocation_censuses_8616
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    caller = bytes.fromhex("558bec83ec04 e8cbff e8c8ff 8be55dc3")
+    project, boundary, _, boot = _prefix_world(
+        callee_code=caller, earlier_leaf=bytes.fromhex("558bec31c0e884005deb61"),
+        authenticated_memory=True, child_code=switch,
+    )
+    source = _install(monkeypatch, project, boundary, boot, nested_end=PREFIX_CALLEE + len(caller))
+    with (declared_entry_dependency_traversal_scope_8616(), owner._collection_premise_resolution_8616(project),
+          observe_invocation_censuses_8616() as rows):
+        resolution = owner._active_premise_resolution_8616(project)
+        assert resolution is not None
+        prefix = owner._registered_invocation_premise_8616(project, PREFIX_CALLEE, 0x1049, source, resolution)
+        if switch != _VALID_SWITCH:
+            assert prefix is None
+            return
+        assert prefix is not None and prefix.complete
+        assert not any(row.function_addr == PREFIX_CALLEE and row.callsite_addr == 0x1046 for row in rows)
+        project.loader.memory.store(mutation, b"\xf4")
+        assert not prefix.complete

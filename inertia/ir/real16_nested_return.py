@@ -745,6 +745,9 @@ def _live_switch_failure_8616(
         if (_path_byte_8616(addr, state.memory, initial) != (word & 0xff)
                 or _path_byte_8616(addr + 1, state.memory, initial) != (word >> 8)):
             return domain.Real16InvocationFailure8616.CS_PATH_UNPROVEN
+        encoded = word.to_bytes(2, "little")
+        if ctx.guarded_tables.setdefault(addr, encoded) != encoded:
+            return domain.Real16InvocationFailure8616.CS_PATH_UNPROVEN
     key = (ctx.selector, table, guard, block, inventory.words)
     if ctx.verified_dispatch == key:
         return None

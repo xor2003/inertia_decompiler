@@ -1534,6 +1534,7 @@ def _prefix_records_8616(
     resolution: _PremiseResolution8616,
     selected_sites: frozenset[int] | None = None,
     records: object = (),
+    *, universal_only: bool = False,
 ) -> tuple[EntryDomainCallPreservation8616, ...]:
     """Collect exact prefix call records within the existing premise session.
 
@@ -1555,7 +1556,7 @@ def _prefix_records_8616(
         collected = collect_entry_domain_call_preservations_8616(
             project, artifact, boundary,
             direct_target_resolver=cast(DirectCallTargetResolver8616, _premise_target_resolver_8616(project)),
-            selected_callsites=frozenset(sites), entry_call_preservations=records,
+            selected_callsites=frozenset(sites), entry_call_preservations=records, universal_only=universal_only,
         )
         return cast(tuple[EntryDomainCallPreservation8616, ...], collected)
     finally:
@@ -2082,7 +2083,9 @@ def _unpublished_call_prefix_8616(
         calls = {row.addr for block in artifact.blocks for row in block.instrs if row.op == "CALL"}
         if callsite_addr not in calls or len(calls) < 2:
             return None
-        records = _prefix_records_8616(project, artifact, boundary, callsite_addr, resolution)
+        # Recursive collection here would demand the same caller at every
+        # preceding site. The chained census authenticates each live visit.
+        records = _prefix_records_8616(project, artifact, boundary, callsite_addr, resolution, universal_only=True)
         if _resolution_deadline_expired_8616(project, resolution.deadline):
             return None
         return _edge_invocation_premise_8616(

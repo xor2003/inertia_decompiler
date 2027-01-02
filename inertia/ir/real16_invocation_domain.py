@@ -734,6 +734,7 @@ class _DerivedDomain8616:
     #: invocation-local known-bits feasibility pass; empty when nothing
     #: was proven dead.
     infeasible_edges: tuple[tuple[cython.longlong, cython.longlong], ...] = ()
+    guarded_sources: tuple[tuple[int, bytes], ...] = ()
     callsite_direction: bool | None = None
 
 
@@ -1689,6 +1690,7 @@ class _PathCensusContext8616:
     nested_return_scope: Real16InvocationDomain8616 | None = None
     nested_leaf_frame: NestedLeafFrame8616 | None = None
     # One census only. Recheck the live table and native block on each hit.
+    guarded_tables: dict[int, bytes] = field(default_factory=dict, repr=False)
     verified_dispatch: tuple[int, int, SwitchGuard8616, IRBlock, tuple[int, ...]] | None = None
     guarded_transfer: GuardedTransfer8616 | None = None
     # Only detached branch-feasibility crossings can settle a nested simulation.
@@ -10457,6 +10459,7 @@ def _replayed_domain_equal_8616(
         and operator.eq(replayed.checked_store_count, domain.checked_store_count)
         and operator.eq(replayed.assumptions, domain.assumptions)
         and operator.eq(replayed.callsite_call_state, tuple(domain.callsite_call_state))
+        and replayed.guarded_sources == domain.guarded_sources
         and replayed.callsite_direction is domain.callsite_direction
         and operator.eq(replayed.callsite_memory, domain.callsite_memory)
         and operator.eq(replayed.service_consumptions, tuple(domain.service_consumptions))
@@ -11123,6 +11126,10 @@ def _derive_invocation_domain_body_8616(
                 if ctx.callsite_memory is None
                 else snapshot_path_memory_8616(ctx.callsite_memory)
             ),
+            guarded_sources=(
+                tuple(sorted((*ctx.machine_bytes.items(), *ctx.guarded_tables.items())))
+                if ctx.guarded_tables else ()
+            ),
             service_consumptions=consumptions,
             infeasible_edges=(
                 ()
@@ -11387,6 +11394,9 @@ class Real16InvocationDomain8616:
     #: still requires a fresh UNUSED receipt, not this retained observation.
     entry_call_pool_advice: _EntryCallPoolConsultation8616 = _EntryCallPoolConsultation8616.UNKNOWN
 
+    #: Native instructions and table words consumed by a nested guarded transfer.
+    guarded_sources: tuple[tuple[int, bytes], ...] = ()
+
     @property
     def complete(self) -> cython.bint:
         """Replay once per shared bounded traversal; cyclic evidence refuses."""
@@ -11496,6 +11506,7 @@ class Real16InvocationDomain8616:
             "minimum_selector": self.minimum_selector,
             "maximum_selector": self.maximum_selector,
             "path_block_addrs": list(self.path_block_addrs),
+            "guarded_source_count": len(self.guarded_sources),
             "infeasible_edges": [list(edge) for edge in iter(self.infeasible_edges)],
             "entry_call_pool_advice": self.entry_call_pool_advice.value,
             "fetched_range_count": self.fetched_range_count,
@@ -11805,6 +11816,15 @@ def _enrolled_verdict_current_8616(subject: object, enrolled: object) -> cython.
 
 
 @cython.ccall
+def _guarded_sources_current_8616(domain: Real16InvocationDomain8616) -> bool:
+    """Check nested instructions and table words outside the linked code boundaries."""
+    for address, encoded in domain.guarded_sources:
+        if _loaded_bytes_8616(domain.project, address, len(encoded)) != encoded:
+            return False
+    return True
+
+
+@cython.ccall
 def _enrolled_verdict_boundaries_8616(
     subject: Real16InvocationDomain8616,
 ) -> tuple[object, ...] | None:
@@ -11824,7 +11844,7 @@ def _enrolled_verdict_boundaries_8616(
             continue
         seen.add(id(domain))
         linked = _linked_verdict_boundaries_8616(domain)
-        if linked is None:
+        if linked is None or not _guarded_sources_current_8616(domain):
             return None
         for boundary in iter(linked):
             boundaries[id(boundary)] = boundary
@@ -11960,6 +11980,7 @@ def _nested_scope_inputs_8616(subject: Real16InvocationDomain8616) -> tuple[obje
         subject.path_block_addrs, subject.fetched_range_count, subject.checked_store_count,
         subject.assumptions, subject.failure, subject.raw_fact_count, subject.normalized_fact_count,
         subject.classified_fact_count, subject.materialized_count, subject.failure_count,
+        subject.guarded_sources,
         subject.callsite_call_state, subject.callsite_direction, memory, subject.service_consumptions, subject.infeasible_edges,
         None if memory is None else memory.known, None if memory is None else memory.unknown,
         None if memory is None else memory.tainted,
@@ -12459,6 +12480,7 @@ def _domain_from_derivation_8616(
         chain=chain,
         entry_call_preservations=entry_preservations,
         callsite_call_state=domain.callsite_call_state,
+        guarded_sources=domain.guarded_sources,
         callsite_memory=domain.callsite_memory,
         callsite_direction=domain.callsite_direction,
         declared_services=declared_services,
