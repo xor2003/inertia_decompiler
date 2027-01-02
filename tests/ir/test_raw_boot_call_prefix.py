@@ -1426,3 +1426,39 @@ def test_managed_switch_crosses_prior_call_once(monkeypatch, switch, mutation):
         assert not any(row.function_addr == PREFIX_CALLEE and row.callsite_addr == 0x1046 for row in rows)
         project.loader.memory.store(mutation, b"\xf4")
         assert not prefix.complete
+
+
+def test_guarded_return_group_uses_one_live_census(monkeypatch):
+    """One whole caller return must authenticate each sibling and revoke the group together."""
+    from dataclasses import replace
+
+    from inertia.ir import real16_boot_return as returns
+    from inertia.ir.real16_invocation_domain import observe_invocation_censuses_8616
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    caller = bytes.fromhex("558bec83ec04 c746fc0000 eb03 ff46fc 837efc0c 7d0b e8bbff e8b8ff e8b5ff ebec 8be55dc3")
+    project, boundary, raw, boot = _prefix_world(
+        callee_code=caller, earlier_leaf=bytes.fromhex("558bec31c0e884005deb61"),
+        authenticated_memory=True, child_code=_VALID_SWITCH,
+    )
+    source = _install(monkeypatch, project, boundary, boot, nested_end=PREFIX_CALLEE + len(caller))
+    resolver = _resolver(project)
+    with declared_entry_dependency_traversal_scope_8616(), observe_invocation_censuses_8616() as rows:
+        link = returns._descend(project, returns.RawBootCallRequest8616(source, PREFIX_CALL, ()), raw, boundary, resolver)
+        assert link is not None
+        scope = returns.prove_nested_boot_return_8616(project, link, resolver)
+        assert scope is not None and scope.complete
+        sites = (0x1056, 0x1059, 0x105C)
+        group = scope.guarded_call_returns_8616(0x1014, sites)
+        assert tuple(row.callsite_addr for row in group) == sites
+        assert all(row.selector == 0x100 and row.table_addr == 0x1098 and row.word_count == 2 for row in group)
+        assert tuple(row.return_ip for row in group) == (0x59, 0x5C, 0x5F)
+        siblings = [row for row in rows if row.function_addr == PREFIX_CALLEE and row.failure is None]
+        assert len(siblings) == 1
+        assert set(siblings[0].guarded_returns) == set(group)
+        assert not scope.guarded_call_returns_8616(0x1014, (*sites, sites[0]))
+        assert not scope.guarded_call_returns_8616(0x1015, sites)
+        assert not scope.guarded_call_returns_8616(0x1014, (*sites, 0x104F))
+        assert not replace(scope, guarded_returns=group[:-1]).complete
+        project.loader.memory.store(0x1098, b"\xf4")
+        assert not scope.guarded_call_returns_8616(0x1014, sites)

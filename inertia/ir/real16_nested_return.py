@@ -459,6 +459,28 @@ def _probe_inputs_8616(
 
 
 
+def _guarded_return_8616(
+    ctx: domain._PathCensusContext8616, record: EntryDomainCallPreservation8616, frame: domain.NestedLeafFrame8616,
+    registers: dict[str, int], memory: PathMemory8616, direction: bool | None,
+    returned_state: domain._PathState8616 | None, live: _LiveBody8616,
+    probes: _ProbeInputs8616,
+) -> domain.Real16InvocationFailure8616 | None:
+    """Retain a single site binding after either a fresh transfer or a verified reuse."""
+    site = record.callsite_addr
+    failure = _guarded_transfer_8616(ctx, record, frame, registers, memory, direction, returned_state, live, probes)
+    if failure is not None:
+        return failure
+    if record.target_addr is None or live.inventory is None or live.inventory.table_addr is None:
+        return domain.Real16InvocationFailure8616.CS_PATH_UNPROVEN
+    evidence = domain.GuardedCallReturn8616(
+        record.artifact.function_addr, site, record.target_addr, ctx.selector, frame.ip,
+        live.inventory.table_addr, len(live.inventory.words),
+    )
+    if ctx.guarded_returns.setdefault(site, evidence) != evidence:
+        return domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+    return None
+
+
 def _guarded_transfer_8616(
     ctx: domain._PathCensusContext8616, record: EntryDomainCallPreservation8616, frame: domain.NestedLeafFrame8616,
     registers: dict[str, int], memory: PathMemory8616, direction: bool | None,
@@ -845,7 +867,7 @@ def _cross_live_boot_body_8616(
     if live.calls:
         frame = replace(frame, probe_caller=boundary)
     if live.inventory is not None:
-        return _guarded_transfer_8616(ctx, record, frame, registers, memory, direction, returned_state, live, probes)
+        return _guarded_return_8616(ctx, record, frame, registers, memory, direction, returned_state, live, probes)
     return _cross_live_boot_frame_8616(ctx, record, frame, registers, memory, direction, returned_state, None)
 
 

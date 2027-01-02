@@ -234,7 +234,7 @@ def test_chain_parent_replay_recall_ends_with_its_traversal(nested_world):
         assert any(entry[0] is chain.parent for entry in traversal.chain_parent_replays.values())
 
 
-@pytest.mark.parametrize("mutation", ["native", "parent", "foreign_parent", "call_state", "callee_boundary", "required_scalar", "services"])
+@pytest.mark.parametrize("mutation", ["native", "parent", "foreign_parent", "call_state", "callee_boundary", "guarded_returns", "required_scalar", "services"])
 @pytest.mark.usefixtures("_intercept_call_spies")
 def test_nested_construction_refuses_late_chain_mutation(nested_world, monkeypatch, mutation):
     """Changes after original-scope admission cannot rewrite captured ancestry."""
@@ -256,6 +256,8 @@ def test_nested_construction_refuses_late_chain_mutation(nested_world, monkeypat
                 object.__setattr__(chain, "call_state", tuple((name, value + 2 if name == "sp" else value) for name, value in chain.call_state))
             elif mutation == "callee_boundary":
                 object.__setattr__(chain, "callee_boundary", replace(boundary))
+            elif mutation == "guarded_returns":
+                object.__setattr__(scope, "guarded_returns", (object(),))
             elif mutation == "required_scalar":
                 object.__setattr__(scope, "minimum_selector", scope.minimum_selector + 1)
             else:

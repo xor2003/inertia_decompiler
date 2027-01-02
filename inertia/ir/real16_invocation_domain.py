@@ -332,6 +332,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DeclaredFunctionEntryLink8616",
+    "GuardedCallReturn8616",
     "InvocationCensusObservation8616",
     "InvocationCensusPhase8616",
     "InvocationResourceStop8616",
@@ -704,6 +705,19 @@ class _BootEvidence8616:
     arena: object
 
 
+@dataclasses.dataclass(frozen=True)
+class GuardedCallReturn8616:
+    """A visited near CALL whose dispatch and return were checked in one census."""
+
+    caller_addr: int
+    callsite_addr: int
+    target_addr: int
+    selector: int
+    return_ip: int
+    table_addr: int
+    word_count: int
+
+
 @dataclasses.dataclass(frozen=True, )
 class _DerivedDomain8616:
     """The recomputed product of one successful derivation."""
@@ -735,6 +749,7 @@ class _DerivedDomain8616:
     #: was proven dead.
     infeasible_edges: tuple[tuple[cython.longlong, cython.longlong], ...] = ()
     guarded_sources: tuple[tuple[int, bytes], ...] = ()
+    guarded_returns: tuple[GuardedCallReturn8616, ...] = ()
     callsite_direction: bool | None = None
 
 
@@ -831,6 +846,7 @@ class InvocationCensusObservation8616:
     resource_stop: InvocationResourceStop8616 | None = None
     # Decoded parent (function head, CALL address). The census target may itself be a RET.
     caller_edge: tuple[int, int] | None = None
+    guarded_returns: tuple[GuardedCallReturn8616, ...] = ()
 
 
 _CENSUS_OBSERVATIONS_8616: ContextVar[list[InvocationCensusObservation8616] | None] = ContextVar(
@@ -1690,6 +1706,7 @@ class _PathCensusContext8616:
     nested_return_scope: Real16InvocationDomain8616 | None = None
     nested_leaf_frame: NestedLeafFrame8616 | None = None
     # One census only. Recheck the live table and native block on each hit.
+    guarded_returns: dict[int, GuardedCallReturn8616] = field(default_factory=dict, repr=False)
     guarded_tables: dict[int, bytes] = field(default_factory=dict, repr=False)
     verified_dispatch: tuple[int, int, SwitchGuard8616, IRBlock, tuple[int, ...]] | None = None
     guarded_transfer: GuardedTransfer8616 | None = None
@@ -10459,6 +10476,7 @@ def _replayed_domain_equal_8616(
         and operator.eq(replayed.checked_store_count, domain.checked_store_count)
         and operator.eq(replayed.assumptions, domain.assumptions)
         and operator.eq(replayed.callsite_call_state, tuple(domain.callsite_call_state))
+        and replayed.guarded_returns == domain.guarded_returns
         and replayed.guarded_sources == domain.guarded_sources
         and replayed.callsite_direction is domain.callsite_direction
         and operator.eq(replayed.callsite_memory, domain.callsite_memory)
@@ -10824,6 +10842,7 @@ def _observe_census_exit_8616(
                 Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED, Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED,
             ) else None,
             (chain.callsite.caller_start, chain.callsite.callsite_addr) if type(chain) is Real16CallChainLink8616 else None,
+            tuple(ctx.guarded_returns.values()) if failure is None else (),
         ))
 
 
@@ -11126,6 +11145,7 @@ def _derive_invocation_domain_body_8616(
                 if ctx.callsite_memory is None
                 else snapshot_path_memory_8616(ctx.callsite_memory)
             ),
+            guarded_returns=tuple(ctx.guarded_returns.values()),
             guarded_sources=(
                 tuple(sorted((*ctx.machine_bytes.items(), *ctx.guarded_tables.items())))
                 if ctx.guarded_tables else ()
@@ -11396,11 +11416,27 @@ class Real16InvocationDomain8616:
 
     #: Native instructions and table words consumed by a nested guarded transfer.
     guarded_sources: tuple[tuple[int, bytes], ...] = ()
+    guarded_returns: tuple[GuardedCallReturn8616, ...] = ()
 
     @property
     def complete(self) -> cython.bint:
         """Replay once per shared bounded traversal; cyclic evidence refuses."""
         return self._complete_with_fresh_derivation_8616(None)
+
+    def guarded_call_returns_8616(
+        self, target: int, sites: tuple[int, ...],
+    ) -> tuple[GuardedCallReturn8616, ...]:
+        """Require live evidence for every requested sibling in the same invocation.
+
+        This covers only visited calls under this premise. A matching target
+        alone grants neither a caller-independent selector nor function coverage.
+        """
+        if not sites or len(set(sites)) != len(sites) or not self.complete:
+            return ()
+        bound = {row.callsite_addr: row for row in self.guarded_returns if row.target_addr == target}
+        if not all(site in bound for site in sites):
+            return ()
+        return tuple(bound[site] for site in sites)
 
     def _complete_with_fresh_derivation_8616(self, derived: _Derivation8616 | None) -> cython.bint:
         """Apply the normal traversal gate to replay or an immediate derivation.
@@ -11506,6 +11542,7 @@ class Real16InvocationDomain8616:
             "minimum_selector": self.minimum_selector,
             "maximum_selector": self.maximum_selector,
             "path_block_addrs": list(self.path_block_addrs),
+            "guarded_returns": [dataclasses.asdict(row) for row in self.guarded_returns],
             "guarded_source_count": len(self.guarded_sources),
             "infeasible_edges": [list(edge) for edge in iter(self.infeasible_edges)],
             "entry_call_pool_advice": self.entry_call_pool_advice.value,
@@ -11980,6 +12017,9 @@ def _nested_scope_inputs_8616(subject: Real16InvocationDomain8616) -> tuple[obje
         subject.path_block_addrs, subject.fetched_range_count, subject.checked_store_count,
         subject.assumptions, subject.failure, subject.raw_fact_count, subject.normalized_fact_count,
         subject.classified_fact_count, subject.materialized_count, subject.failure_count,
+        # Only an actual group adds an identity to capture. A change in
+        # group presence also changes the length checked on replay.
+        *((subject.guarded_returns,) if type(subject.guarded_returns) is not tuple or subject.guarded_returns else ()),
         subject.guarded_sources,
         subject.callsite_call_state, subject.callsite_direction, memory, subject.service_consumptions, subject.infeasible_edges,
         None if memory is None else memory.known, None if memory is None else memory.unknown,
@@ -12106,7 +12146,8 @@ def _derive_construction_target_8616(
     current_chain = _nested_chain_inputs_8616(surface)
     if current_chain is None or not _nested_capture_admitted_8616(len(current) + len(current_chain)):
         return None
-    if (not all(left is right for left, right in builtins.iter(zip(captured, current, strict=True)))
+    if (len(captured) != len(current)
+        or not all(left is right for left, right in builtins.iter(zip(captured, current, strict=True)))
         or operator.ne(len(chain_capture), len(current_chain))
         or not all(left is right for left, right in builtins.iter(zip(chain_capture, current_chain, strict=True)))):
         return None
@@ -12480,6 +12521,7 @@ def _domain_from_derivation_8616(
         chain=chain,
         entry_call_preservations=entry_preservations,
         callsite_call_state=domain.callsite_call_state,
+        guarded_returns=domain.guarded_returns,
         guarded_sources=domain.guarded_sources,
         callsite_memory=domain.callsite_memory,
         callsite_direction=domain.callsite_direction,
