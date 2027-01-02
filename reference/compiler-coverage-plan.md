@@ -89,6 +89,58 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP220 Trace guarded SSA restoration without changing the result, 2 January 2027
+
+A reduced DENSW caller reached three live stack input wrappers.
+Lowering the same source again was stable. Replacing only the source
+without its projection correctly failed to establish SP ownership.
+Regenerating the entire prefix exposed a separate failure: with
+INERTIA_DEBUG_PASS_TIMES set, pickling the scoped SSA for diagnostics
+raised ValueError on a ctypes pointer. Without tracing the same
+prefix completed. This does not explain the GP219 invalid_binding.
+
+The trace now computes each digest once per observation. A pointer
+leaves the SSA digest unavailable. Absent digests do not count as a
+match. Scope admission, publication authority and budgets are unchanged.
+
+```sh
+PYTHON_JIT=1 nice -n10 .venv/bin/python -m pytest -q \
+  tests/semantics/test_scoped_projection_store.py \
+  -k 'ssa_trace_digest or guarded_prefix_trace'
+```
+
+The two tests failed on the installed baseline (10.35s) and passed on
+source (7.94s). A repeat before moving the old extension still loaded
+the old binary. Verify the imported module path on lane changes.
+Scoped lint-iteration exited 2 and ty exited 1 (13 diagnostics),
+with no new normalized findings. No broad gates run.
+
+ed7b1d734. The focused suites passed 213 on source in 79.45s and
+213 compiled in 78.73s. Strict gp220f-dos exited 1 at 126.41s,
+timed out during loop recovery. The pass log shows three wrappers
+with valid bindings at all four checks before that loop pass.
+
+The isolated diagnostic used the measured DISCOVERY_INCOMPLETE
+local context in place of the optional Alias preparation. This is
+not acceptance. It reproduced GP219 invalid_binding in 83.63s.
+See .cache/agent-tool-output/cov-1224/gp220/isolated.times.3542885.
+After another guarded prefix, RP recorded both old digests unavailable
+and CSE rebuilt the projection. The three prior wrappers no longer
+matched the source: ESP republish source_changed, capture=False,
+wrappers=3, plans=3. The small test_repeat.py reproducer in the same
+directory kept the same entry and regenerated the semantic source.
+It refused unowned_sp_use (s3.log, 12.84s) before the binding check.
+Check _reproject_capture_use in entry_stack_pointer_capture.py and
+require both old and fresh proofs. Do not accept a copied source alone.
+
+The GP137 declared DOS replay passed full_program conditional
+255/255 in 89.24s (suite exit 1). Both generated bodies were
+byte-identical to GP219, three scalar calls. The dispatcher matched
+16/16 and return/store/branch controls failed behavior as expected
+with 254/2/1. Strict 0x1110 selector coverage remains open.
+
+08:36:42 to 08:57:32 CET, 20m50s wall including build and replay waits.
+
 ### GP219 Copy intermediate IR blocks once, 2 January 2027
 
 e2ec07de7. Direct DENSW worker preparation returned discovery_incomplete.

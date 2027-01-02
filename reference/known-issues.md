@@ -13600,3 +13600,11 @@ refusal after the guarded position check. Use the GP219 plan command.
 Check existing wrappers, entry capture and authority identity on
 repeated lowering. Require live and stale fixture regressions and a
 strict DOS retry with no missing call before considering closure.
+
+### GP220 Guarded prefix replay in trace mode, 2 January 2027
+
+Tracing SSA restoration no longer fails on native ctypes pointers.
+The GP219 binding refusal remains open. See gp220/isolated.times.3542885
+and s3.log: reattaching a freshly generated semantic artifact loses
+entry SP ownership despite the retained guarded caller. Distinguish
+authenticated regeneration from an arbitrary copied IR artifact.

@@ -8,6 +8,14 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP220 (ed7b1d734). Trace serialization repaired. GP219 invalid_binding
+now isolated to source_changed on regenerated guarded entry capture.
+See the first plan entry and gp220/test_repeat.py before any further
+DOS replay. _reproject_capture_use checks declared bindings but has
+no route for the very same guarded entry. Require the same live
+entry and scope and re-prove all stack positions on both artifacts.
+Keep unsupported source copies and expired proof inputs refused.
+
 GP219 (e2ec07de7). Start with the first plan entry. Compiled IR
 cloning costs 18.7% less CPU on the measured normalization surface.
 Strict gp219r-dos reached invalid_binding at 0x11a0, all four sites
