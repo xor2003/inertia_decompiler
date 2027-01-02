@@ -89,6 +89,78 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP219 Copy intermediate IR blocks once, 2 January 2027
+
+e2ec07de7. Direct DENSW worker preparation returned discovery_incomplete.
+Of 33.84s in the Alias context, 33.79s went into building one local
+program and 0.03s into catalog hydration. Nested IR import timings
+overlap. A separate run counted 183 native surface requests and 9.45s
+of cloning within 30.65s of preparation. There was no evidence that
+the earlier phase completed a reusable guarded boot proof.
+
+The normalization reports retain earlier versions of the same blocks.
+The profiled surface reconstructed 639 instructions through generic
+deepcopy just for those reports. Seed both sets of intermediate roots
+in the same native memo as the final blocks. Preserve distinct equal
+versions, cross-report sharing and isolation from the cached graph.
+
+```sh
+PYTHON_JIT=1 nice -n10 .venv/bin/python -m pytest -q \
+  tests/ir/test_native_surface_copy.py -k normalization_copy
+```
+
+The regression failed on generic reconstruction (3.92s) and passed
+in 3.67s. The first generator form failed Cython compilation. Explicit
+loops passed the build. Focused source and compiled runs passed 179
+each (14.56s and 15.14s). Scoped lint-iteration passed. Scoped ty
+exited 1 with the same 71 normalized diagnostics. Broad gates not run.
+Evidence in .cache/agent-tool-output/cov-1224/gp219. After a source
+change the GP218 worker evidence failed the generation check. Always
+obtain fresh worker data from the same revision and launch.
+
+For the compiled comparison, run from the checkout at this revision.
+The saved harness stops at the first large surface and therefore
+does not issue a function verdict. It alternates the old reconstruction
+and installed implementation twice on the same 41-block input.
+Eight clones took 0.591/0.604 CPU seconds before and 0.471/0.500
+after (18.7% less CPU in this operation). See actual.times.
+
+```sh
+R=$PWD
+G=$R/.cache/agent-tool-output/cov-1224/gp219
+P=$R/.venv/bin/python
+export PYTHON_JIT=1 PYTHONHASHSEED=0 PYTHONPATH=$R
+. "$G/bench.sh"
+```
+
+The original gp219f-dos run exited 1 after 127.85s with timeout
+during a concurrent host build. Original DOS exit 255. No speed
+claim for the entire worker or suite.
+
+Strict gp219r-dos retry exited 1 after 108.51s. Main reached lowering
+in the 63.83s worker. Positions now classify all four calls but
+types:call_stack_inputs refused invalid_binding (4 raw, 4 normalized,
+4 classified, 0 materialized, 4 failures, 1 probe consumed).
+No generated main was accepted. The separate 0x1110 selector is open.
+
+```sh
+case_dir=.cache/gp219r-dos/dense_switch-msc51-small/case-000
+jq '.failure_diagnostics[]|select(.function_addr==4512)|.details' \
+   "$case_dir"/DENSW.attempt*/000011a0.result.json
+```
+
+Next check the second lowering's entry capture, wrapper count,
+authentication and plan replay. Use INERTIA_DEBUG_PASS_TIMES with
+a fresh output file to distinguish the branches before editing.
+
+GP137 declared input in gp219-dos returned full_program conditional
+255/255 (104.86s wall, suite exit 1). Both generated bodies matched
+GP218 byte for byte, including three scalar calls. Dispatch matched
+16/16. Return, store and branch mutations produced behavior_failed
+with 254, 2 and 1. No matrix promotion.
+
+08:20:05 to 08:36:31 CET, 16m26s wall including build and replay waits.
+
 ### GP218 Guarded return stack positions, 2 January 2027
 
 2889ce980. A verified near return proves zero net SP change only

@@ -8,6 +8,14 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP219 (e2ec07de7). Start with the first plan entry. Compiled IR
+cloning costs 18.7% less CPU on the measured normalization surface.
+Strict gp219r-dos reached invalid_binding at 0x11a0, all four sites
+classified. Inspect the earlier wrapper publication and the second
+pass in inertia/lowering/call_stack_inputs.py. Preserve guarded source
+and stack authority checks, including stale inputs. See the retained
+worker details before running more DOS cells.
+
 GP218 (2889ce980). Guarded call positions prepared on real DENSW at
 0x11c8/0x11ee/0x1208. Read the first plan entry for the unit reproducer
 and direct worker replay. Strict gp218f-dos timed out, gp218r-dos hit

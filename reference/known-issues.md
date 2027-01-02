@@ -13591,3 +13591,12 @@ complete lowering pass. Check repeated work between CLI preparation
 and the native entry request. Use the GP218 plan commands and require
 a fresh full result for 0x11a0 before closing the GP217 refusal.
 Independent 0x1110 selector coverage remains unresolved.
+
+### GP219 DENSW call input replay, 2 January 2027
+
+gp219r-dos produced invalid_binding for main, with 4 classified sites,
+one consumed probe and zero materializations. This is a lowering
+refusal after the guarded position check. Use the GP219 plan command.
+Check existing wrappers, entry capture and authority identity on
+repeated lowering. Require live and stale fixture regressions and a
+strict DOS retry with no missing call before considering closure.
