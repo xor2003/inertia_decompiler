@@ -89,6 +89,63 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP221 Re-prove guarded stack uses after semantic regeneration, 2 January 2027
+
+The full prefix rebuilt the semantic IR on the same guarded entry.
+A caller with three physical calls lost its original entry SP uses
+at _reproject_capture_use. The existing routes paired explicit carrier
+sets and declared paths. Guarded entries have neither. Pair only the
+identical guarded entry, caller scope and raw chain artifact. Recheck
+the old position against its own source, then prove an identical
+position with the current source and context. Stale authority and
+unbound copies continue to refuse.
+
+```sh
+PYTHON_JIT=1 nice -n10 .venv/bin/python -m pytest -q \
+  tests/lowering/test_scoped_call_stack_inputs.py -k guarded_replay
+```
+
+The focused regression failed with unowned_sp_use in 8.62s. It passed
+in 8.43s with all three wrappers present, three materialized and
+a stable subsequent pass. A source-only clone still refused. Scoped
+lint-iteration and ty both exited 0. See the logs in
+.cache/agent-tool-output/cov-1224/gp221. Broad gates were not run.
+
+737d29536. The same focused suite passed 179 on source (181.90s)
+and 179 compiled (183.31s). The full strict gp221f-dos run timed
+out (127.21s wall, exit 1). The separate 0x1110 selector remains
+unproved. No strict result was published for 0x11a0.
+
+The GP220 focused body diagnostic, repeated with fresh discovery
+evidence and the measured no-catalog context, reached postprocess.
+It is not a strict replay. Before: ESP source_changed, capture=False,
+invalid_binding. After: ESP republish failure=None, value=True. The
+three wrappers were rematerialized and revalidated at four physical
+sites including the consumed probe. See isolated.times.3551336.
+The outer command timed out (exit 124, 120.08s). A restored terminal
+validation rejection was saved just before timeout.
+
+```sh
+G=.cache/agent-tool-output/cov-1224/gp221
+rg 'republish failure|binding-valid|CSI materialized' "$G/isolated.times.3551336"
+jq -c 'select(.continue_pipeline==false)' "$G/isolated.times.3551336.decisions.jsonl"
+```
+
+The first structuring delta was _structuring_codegen_8616 followed by
+_canonical_for_loop_recovery_8616 and _array_expression_matching_8616.
+The first rejected postprocess change was optimization:dce. The final
+_normalize_multi_statement_braces_final_8616 was rejected and restored.
+Isolate the earliest differing live-out observation before editing
+cleanup. Preserve rejection, call arguments and all live stores.
+
+GP137 declared input passed full_program conditional 255/255 in
+100.11s (suite exit 1). Both generated bodies matched GP220 byte for
+byte with the three scalar calls. Dispatcher matched 16/16. Mutated
+return, store and branch cases failed behavior with 254, 2 and 1.
+Coverage unchanged.
+
+08:57:47 to 09:11:48 CET, 14m01s wall including build and replay waits.
+
 ### GP220 Trace guarded SSA restoration without changing the result, 2 January 2027
 
 A reduced DENSW caller reached three live stack input wrappers.

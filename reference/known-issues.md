@@ -13608,3 +13608,13 @@ The GP219 binding refusal remains open. See gp220/isolated.times.3542885
 and s3.log: reattaching a freshly generated semantic artifact loses
 entry SP ownership despite the retained guarded caller. Distinguish
 authenticated regeneration from an arbitrary copied IR artifact.
+
+### GP221 Guarded entry reproof and remaining DENSW validation, 2 January 2027
+
+The GP220 body diagnostic reached postprocess after re-proving
+the positions against both generations. See the GP221 plan entry.
+The complete strict case timed out. The first changed validation
+was structuring codegen at 0x11a0. DCE and final brace normalization
+were rejected later, with the final pass restored. The saved trace
+does not prove that braces caused the original delta. Require a
+focused comparison and strict DOS evidence before closing the case.

@@ -8,6 +8,14 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP221 (737d29536). Guarded capture reproof passed on the small caller
+and the isolated DENSW body now gets past invalid_binding. The first
+plan entry lists the regression and the GP221 saved traces. Strict
+gp221f-dos timed out. Isolate the first structuring live-out delta
+at 0x11a0 and compare the GP217 saved stack writes, conditions and
+flow. Final brace normalization was rejected and restored. Do not
+weaken validation. The independent 0x1110 selector is still open.
+
 GP220 (ed7b1d734). Trace serialization repaired. GP219 invalid_binding
 now isolated to source_changed on regenerated guarded entry capture.
 See the first plan entry and gp220/test_repeat.py before any further
