@@ -13628,3 +13628,12 @@ is conditional. The intermediate array comparison still fails with
 capture_unavailable for all three dispatch calls in both summaries
 after semantic regeneration. See the GP222 plan entry. Keep this
 failure visible until reattachment is verified on the live source.
+
+### GP223 Guarded projection restoration, 2 January 2027
+
+GP222 missing captures no longer reproduce on the isolated 0x11a0
+body. The array comparison is conditional before any later stack
+input reproof. A fresh semantic build remains covered independently.
+The strict suite and isolated diagnostic both timed out. No final
+postprocess or function acceptance is implied. Profile the request
+and observation costs in the GP223 plan entry.

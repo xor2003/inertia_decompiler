@@ -8,6 +8,14 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP223 (d35a4bfdb). The GP222 intermediate array failure is closed
+in the isolated DENSW replay. All four comparisons are conditional,
+three calls retained and no missing captures. Both strict and isolated
+runs timed out before a complete main result. See first plan entry
+and gp223/after.times.3574856 for the timing evidence. Address the
+repeated proof cost before another sweep. The independent selector
+at 0x1110 is still unproved. Do not promote the declared-input lane.
+
 GP222 (5ef52b1d2). Read the first plan entry. The GP221 setup now
 gives conditional structuring, no acceptance. The array comparison
 fails even before its pass. Inspect after.times.3564874 lines 252–376.

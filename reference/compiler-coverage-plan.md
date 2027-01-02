@@ -89,6 +89,63 @@ acceptance. Update the dated entry, [known issues](known-issues.md) and
 handoff with the next reproducible failure. Push verified increments to
 `master` and confirm the remote commit.
 
+### GP223 Restore guarded projections before validation, 2 January 2027
+
+GP222 reported missing captures at the array comparison before the
+pass even ran. The repeatable boundary is the validation immediately
+after a second raw-IR prefix, before any more call lowering.
+
+```sh
+PYTHON_JIT=1 nice -n10 .venv/bin/python -m pytest -q \
+  tests/lowering/test_scoped_call_stack_inputs.py \
+  -k 'guarded_replay or guarded_restore'
+```
+
+The test reproduced three invalid and three missing call markers in
+10.30s. A retained guarded entry can now restore a projection after
+the identical raw bundle is reattached. Check its installed invocation
+source, scope, view and bundle, authenticate the projection and then
+recheck the entry and every sealed attachment before restoring. No
+new proof is published. When the projection is absent the GP221
+fresh-source reproof remains necessary.
+
+The three tests passed in 12.40s, including source and attachment
+swaps during authentication. The first test checks all three materialized
+positions before another lowering, then forces a real rebuild and verifies
+the unbound-copy refusal. Scoped lint-iteration exited 2 (existing
+findings), ty exited 1 with 12 diagnostics, down from 13. No new
+normalized diagnostics. Broad gates were not run.
+
+d35a4bfdb. The focused suites passed 150 on source (129.45s)
+and 150 compiled (127.52s). Strict gp223f-dos timed out at 126.45s
+wall (exit 1). The GP222 isolated diagnostic used fresh worker evidence
+and the same no-catalog setup. It logged three successful restorations,
+each reauthenticated. All four comparisons are now conditional including
+array matching, all four retained three 0x1110 calls, and both sides
+reported no interface issues. This closes the intermediate GP222 failure.
+It does not close the function: the isolated run hit the 120s limit
+during postprocess, before publication of a final worker result.
+
+```sh
+G=.cache/agent-tool-output/cov-1224/gp223
+x="$G/after.times.3574856"
+jq -c '[.stage,.result.status,.before.call_interface_issues,
+        .after.call_interface_issues,.after.helper_calls]' "$x.jsonl"
+rg 'CSE reused|XPT .*probe=[1-9]' "$x"
+```
+
+Next profile charged work before the guarded entry proof and in
+repeated validation observations. Loop recovery and array matching
+had probes of 4.08s and 3.25s, with bodies under 0.01s. Keep source
+and table checks, the 120s budget and the separate selector refusal.
+
+The declared GP137 lane passed full_program conditional 255/255
+(89.54s, suite exit 1), byte-identical bodies compared to GP222
+with three scalar calls. Dispatch matched 16/16. The mutated return,
+store and branch were detected with 254, 2 and 1. No matrix promotion.
+
+09:31:42 to 09:45:39 CET, 13m57s wall including build and replay waits.
+
 ### GP222 Carry the guarded boot premise through validation, 2 January 2027
 
 The GP221 isolated diagnostic was repeated with the measured
